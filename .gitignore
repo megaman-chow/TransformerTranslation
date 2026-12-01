@@ -42,3 +42,7 @@ checkpoints_gpt*/
 checkpoints_gpt_v2/
 checkpoints_opus/
 tokenizers_gpt/
+
+# Training logs
+logs/*.log
+training_*.log
