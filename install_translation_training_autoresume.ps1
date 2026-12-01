@@ -46,4 +46,4 @@ Register-ScheduledTask `
     -Force | Out-Null
 
 Write-Host "Installed '$taskName'. It will check for resumable translation training at sign-in."
-Write-Host "Log: $(Join-Path $projectRoot 'logs\training_improved.log')"
+Write-Host "Log: $(Join-Path $projectRoot 'logs\training_big.log')"
