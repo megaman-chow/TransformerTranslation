@@ -1,0 +1,605 @@
+================================================================================
+GPT MODEL: USAGE AND IMPROVEMENT GUIDE
+================================================================================
+How to Load and Use the Model + How to Make It Better
+Generated: October 11, 2026
+================================================================================
+
+TABLE OF CONTENTS
+1. LOADING THE MODEL (PROGRAMMATIC USAGE)
+2. COMMAND-LINE USAGE
+3. INTEGRATION INTO APPLICATIONS
+4. HOW TO MAKE THE MODEL BETTER (SHORT-TERM)
+5. HOW TO MAKE THE MODEL BETTER (LONG-TERM)
+6. PRACTICAL IMPROVEMENT ROADMAP
+
+================================================================================
+1. LOADING THE MODEL (PROGRAMMATIC USAGE)
+================================================================================
+
+BASIC LOADING:
+--------------
+```python
+import torch
+from src.model_gpt import GPTModel
+from src.tokenizer_utils import load_tokenizer
+from pathlib import Path
+import config_gpt as config
+
+# Load tokenizer
+tokenizer_path = Path("tokenizers_gpt/tokenizer.json")
+tokenizer = load_tokenizer(str(tokenizer_path))
+
+# Load model architecture
+model = GPTModel(
+    vocab_size=tokenizer.get_vocab_size(),
+    d_model=config.D_MODEL,
+    num_heads=config.NUM_HEADS,
+    num_layers=config.NUM_LAYERS,
+    d_ff=config.D_FF,
+    max_len=config.MAX_SEQ_LEN,
+    dropout=config.DROPOUT,
+).to(config.DEVICE)
+
+# Load trained weights
+checkpoint = torch.load("checkpoints_gpt/best.pt", map_location=config.DEVICE, weights_only=True)
+model.load_state_dict(checkpoint["model_state_dict"])
+model.eval()
+
+print("Model loaded successfully!")
+```
+
+GENERATE TEXT:
+-------------
+```python
+# Generate text
+generated = model.generate(
+    prompt="The quick brown fox",
+    tokenizer=tokenizer,
+    max_new_tokens=50,
+    temperature=1.0,
+    top_k=None
+)
+
+print(f"Generated: {generated}")
+```
+
+WRAPPER CLASS FOR EASY USAGE:
+-----------------------------
+```python
+import torch
+from src.model_gpt import GPTModel
+from src.tokenizer_utils import load_tokenizer
+from pathlib import Path
+import config_gpt as config
+
+class GPTTextGenerator:
+    def __init__(self, checkpoint_path="checkpoints_gpt/best.pt"):
+        self.device = config.DEVICE
+        self.tokenizer = load_tokenizer(str(Path("tokenizers_gpt/tokenizer.json")))
+        
+        model = GPTModel(
+            vocab_size=self.tokenizer.get_vocab_size(),
+            d_model=config.D_MODEL,
+            num_heads=config.NUM_HEADS,
+            num_layers=config.NUM_LAYERS,
+            d_ff=config.D_FF,
+            max_len=config.MAX_SEQ_LEN,
+            dropout=config.DROPOUT,
+        ).to(self.device)
+        
+        checkpoint = torch.load(checkpoint_path, map_location=self.device, weights_only=True)
+        model.load_state_dict(checkpoint["model_state_dict"])
+        model.eval()
+        self.model = model
+    
+    def generate(self, prompt, max_tokens=50, temperature=1.0, top_k=None):
+        """Generate text from prompt"""
+        self.model.eval()
+        with torch.no_grad():
+            generated = self.model.generate(
+                prompt=prompt,
+                tokenizer=self.tokenizer,
+                max_new_tokens=max_tokens,
+                temperature=temperature,
+                top_k=top_k
+            )
+        return generated
+    
+    def generate_batch(self, prompts, max_tokens=50, temperature=1.0):
+        """Generate text for multiple prompts"""
+        results = []
+        for prompt in prompts:
+            result = self.generate(prompt, max_tokens, temperature)
+            results.append(result)
+        return results
+
+# Usage
+generator = GPTTextGenerator()
+text = generator.generate("Hello world", max_tokens=30)
+print(text)
+```
+
+SAVING AND LOADING AS SINGLE FILE:
+--------------------------------
+```python
+import torch
+from src.model_gpt import GPTModel
+from src.tokenizer_utils import load_tokenizer
+from pathlib import Path
+import config_gpt as config
+
+def save_model_with_tokenizer(model, tokenizer, save_path):
+    """Save model and tokenizer together"""
+    checkpoint = {
+        'model_state_dict': model.state_dict(),
+        'tokenizer_path': str(Path("tokenizers_gpt/tokenizer.json")),
+        'config': {
+            'd_model': config.D_MODEL,
+            'num_heads': config.NUM_HEADS,
+            'num_layers': config.NUM_LAYERS,
+            'd_ff': config.D_FF,
+            'max_len': config.MAX_SEQ_LEN,
+            'dropout': config.DROPOUT,
+        }
+    }
+    torch.save(checkpoint, save_path)
+
+def load_complete_model(save_path):
+    """Load model and tokenizer from single file"""
+    checkpoint = torch.load(save_path, map_location=config.DEVICE, weights_only=True)
+    
+    # Load tokenizer
+    tokenizer = load_tokenizer(checkpoint['tokenizer_path'])
+    
+    # Load model
+    cfg = checkpoint['config']
+    model = GPTModel(
+        vocab_size=tokenizer.get_vocab_size(),
+        d_model=cfg['d_model'],
+        num_heads=cfg['num_heads'],
+        num_layers=cfg['num_layers'],
+        d_ff=cfg['d_ff'],
+        max_len=cfg['max_len'],
+        dropout=cfg['dropout'],
+    ).to(config.DEVICE)
+    model.load_state_dict(checkpoint['model_state_dict'])
+    model.eval()
+    
+    return model, tokenizer
+```
+
+================================================================================
+2. COMMAND-LINE USAGE
+================================================================================
+
+BASIC GENERATION:
+-----------------
+```bash
+python generate_gpt.py --prompt "Hello world" --max_tokens 50
+```
+
+WITH TEMPERATURE:
+-----------------
+```bash
+python generate_gpt.py --prompt "Once upon a time" --max_tokens 100 --temperature 0.8
+```
+
+WITH TOP-K SAMPLING:
+-----------------------
+```bash
+python generate_gpt.py --prompt "The history of" --max_tokens 100 --temperature 0.8 --top_k 50
+```
+
+USING SPECIFIC CHECKPOINT:
+---------------------------
+```bash
+python generate_gpt.py --checkpoint checkpoints_gpt/epoch_5.pt --prompt "Hi"
+```
+
+PARAMETER EXPLANATION:
+--------------------
+- --prompt: Input text to start generation
+- --max_tokens: Maximum number of tokens to generate
+- --temperature: Controls randomness (0.0 = conservative, 1.0 = standard, >1.0 = diverse)
+- --top_k: Only sample from top k most likely tokens (None = greedy)
+- --checkpoint: Path to model checkpoint
+
+================================================================================
+3. INTEGRATION INTO APPLICATIONS
+================================================================================
+
+FLASK WEB API:
+--------------
+```python
+from flask import Flask, request, jsonify
+from gpt_wrapper import GPTTextGenerator
+
+app = Flask(__name__)
+generator = GPTTextGenerator()
+
+@app.route('/generate', methods=['POST'])
+def generate():
+    data = request.json
+    prompt = data.get('prompt', '')
+    max_tokens = data.get('max_tokens', 50)
+    temperature = data.get('temperature', 1.0)
+    
+    generated = generator.generate(prompt, max_tokens, temperature)
+    return jsonify({'generated': generated})
+
+if __name__ == '__main__':
+    app.run(debug=True)
+```
+
+Usage:
+```bash
+curl -X POST http://localhost:5000/generate \
+  -H "Content-Type: application/json" \
+  -d '{"prompt": "Hello world", "max_tokens": 30}'
+```
+
+STREAMING API:
+--------------
+```python
+from flask import Flask, Response
+from gpt_wrapper import GPTTextGenerator
+
+app = Flask(__name__)
+generator = GPTTextGenerator()
+
+@app.route('/generate_stream')
+def generate_stream():
+    def generate():
+        prompt = "The quick brown fox"
+        generator.model.eval()
+        with torch.no_grad():
+            # Generate token by token
+            generated = generator.model.generate(
+                prompt=prompt,
+                tokenizer=generator.tokenizer,
+                max_new_tokens=100,
+                temperature=0.8
+            )
+        yield generated
+    
+    return Response(generate(), mimetype='text/plain')
+```
+
+PYTHON PACKAGE:
+---------------
+```python
+# gpt_model/__init__.py
+from .generator import GPTTextGenerator
+
+# setup.py
+from setuptools import setup, find_packages
+
+setup(
+    name="simple-gpt",
+    version="0.1.0",
+    packages=find_packages(),
+    install_requires=[
+        "torch>=2.0.0",
+        "tokenizers>=0.14.0",
+    ],
+)
+
+# Usage in other projects
+from simple_gpt import GPTTextGenerator
+
+generator = GPTTextGenerator()
+text = generator.generate("Hello world")
+```
+
+JUPYTER NOTEBOOK:
+----------------
+```python
+import torch
+from src.model_gpt import GPTModel
+from src.tokenizer_utils import load_tokenizer
+from pathlib import Path
+import config_gpt as config
+
+# Load model
+tokenizer = load_tokenizer(str(Path("tokenizers_gpt/tokenizer.json")))
+model = GPTModel(
+    vocab_size=tokenizer.get_vocab_size(),
+    d_model=config.D_MODEL,
+    num_heads=config.NUM_HEADS,
+    num_layers=config.NUM_LAYERS,
+    d_ff=config.D_FF,
+    max_len=config.MAX_SEQ_LEN,
+    dropout=config.DROPOUT,
+).to(config.DEVICE)
+
+checkpoint = torch.load("checkpoints_gpt/best.pt", map_location=config.DEVICE, weights_only=True)
+model.load_state_dict(checkpoint["model_state_dict"])
+model.eval()
+
+# Interactive generation
+prompt = "The quick brown fox"
+generated = model.generate(prompt, tokenizer, max_new_tokens=50, temperature=0.8)
+print(f"Prompt: {prompt}")
+print(f"Generated: {generated}")
+```
+
+================================================================================
+4. HOW TO MAKE THE MODEL BETTER (SHORT-TERM)
+================================================================================
+
+IMMEDIATE IMPROVEMENTS (Can be done with current setup):
+
+1. TRAIN LONGER:
+   - Increase NUM_EPOCHS from 10 to 20-30
+   - Current: 10 epochs, final perplexity 206
+   - Expected: 20 epochs could reach perplexity ~150-180
+
+2. ADJUST LEARNING RATE:
+   - Try different learning rates: 1e-4, 3e-4, 1e-3
+   - Current: 5e-4
+   - Lower LR might converge better
+
+3. REDUCE OVERFITTING:
+   - Add more dropout (increase from 0.1 to 0.2)
+   - Add weight decay to optimizer
+   - Current: Overfitting evident (train perplexity 77 vs val 206)
+
+4. BETTER SAMPLING:
+   - Add nucleus sampling (top-p) instead of top-k
+   - Use beam search for generation
+   - Current: Only greedy and top-k available
+
+5. INCREASE SEQUENCE LENGTH:
+   - Increase MAX_SEQ_LEN from 256 to 512
+   - Allows longer context for generation
+   - Trade-off: slower training
+
+IMPLEMENTATION CHANGES:
+--------------------------
+
+Add weight decay:
+```python
+# In train_gpt.py
+optimizer = AdamW(
+    model.parameters(), 
+    lr=config.LEARNING_RATE, 
+    betas=(0.9, 0.98), 
+    eps=1e-9,
+    weight_decay=0.01  # Add this
+)
+```
+
+Add nucleus sampling:
+```python
+# In src/model_gpt.py
+def nucleus_sampling(logits, p=0.9):
+    """Sample from top-p tokens"""
+    sorted_logits, sorted_indices = torch.sort(logits, descending=True)
+    cumulative_probs = torch.cumsum(F.softmax(sorted_logits, dim=-1), dim=-1)
+    sorted_indices_to_remove = cumulative_probs > p
+    sorted_indices_to_remove[..., 1:] = sorted_indices_to_remove[..., :-1].clone()
+    indices_to_remove = sorted_indices[sorted_indices_to_remove]
+    logits[:, indices_to_remove] = -float('inf')
+    return F.softmax(logits, dim=-1)
+```
+
+Add early stopping:
+```python
+# In train_gpt.py
+best_perplexity = float('inf')
+patience = 3
+no_improve_count = 0
+
+for epoch in range(1, config.NUM_EPOCHS + 1):
+    # ... training ...
+    
+    if val_perplexity < best_perplexity:
+        best_perplexity = val_perplexity
+        no_improve_count = 0
+    else:
+        no_improve_count += 1
+        if no_improve_count >= patience:
+            print(f"Early stopping at epoch {epoch}")
+            break
+```
+
+================================================================================
+5. HOW TO MAKE THE MODEL BETTER (LONG-TERM)
+================================================================================
+
+MODERN ARCHITECTURE UPGRADES:
+------------------------------
+
+1. ROPE (Rotary Position Embeddings):
+   - Replace sinusoidal positional encoding
+   - Better long-range dependencies
+   - Standard in modern LLMs (Llama, Mistral)
+
+2. RMSNorm instead of LayerNorm:
+   - More stable training
+   - Used in modern LLMs
+   - Simple: RMSNorm(x) = x / sqrt(mean(x^2) + ε)
+
+3. SwiGLU Activation:
+   - Replace GELU with SwiGLU
+   - Better performance
+   - Used in Llama and PaLM
+
+4. KV Cache:
+   - Cache key-value pairs during generation
+   - Dramatically speeds up generation
+   - Essential for long sequences
+
+5. Flash Attention:
+   - Faster attention computation
+   - Memory efficient
+   - Requires newer GPU (Ampere+)
+
+DATASET IMPROVEMENTS:
+---------------------
+
+1. LARGER DATASETS:
+   - WikiText-103 (100M tokens) instead of WikiText-2 (2M tokens)
+   - OpenWebText, C4, or Pile for web-scale training
+   - More data = better generalization
+
+2. BETTER DATA QUALITY:
+   - Deduplicate training data
+   - Filter low-quality text
+   - Balance different domains
+
+3. DOMAIN-SPECIFIC DATA:
+   - Train on data relevant to your use case
+   - Code generation: Code dataset
+   - Medical: Medical papers
+   - Finance: Financial reports
+
+MODEL SCALING:
+--------------
+
+1. INCREASE MODEL SIZE:
+   - Current: 38.8M parameters
+   - Next: 100M-300M parameters
+   - Target: 1B+ parameters for LLM
+
+2. INCREASE TRAINING:
+   - Current: 10 epochs, 36K samples
+   - Next: 50-100 epochs on larger dataset
+   - Target: Train on billions of tokens
+
+3. LONGER CONTEXT:
+   - Current: 256 tokens
+   - Next: 512-1024 tokens
+   - Target: 4K-8K tokens (like GPT-4)
+
+TRAINING TECHNIQUES:
+------------------
+
+1. MIXED PRECISION:
+   - Use FP16 for training
+   - 2x speed, 2x memory savings
+   - Requires GPU with tensor cores
+
+2. DISTRIBUTED TRAINING:
+   - Train across multiple GPUs
+   - Use data parallelism
+   - Requires infrastructure
+
+3. BETTER OPTIMIZERS:
+   - Try AdamW variants
+   - Consider Sophia or other modern optimizers
+   - Better learning rate schedules
+
+4. CURRICULUM LEARNING:
+   - Start with simple tasks
+   - Progress to harder tasks
+   - Used in GPT-3 training
+
+================================================================================
+6. PRACTICAL IMPROVEMENT ROADMAP
+================================================================================
+
+PHASE 1: Quick Wins (1-2 days)
+-------------------------------
+1. Train for 20 epochs instead of 10
+2. Add weight decay (0.01)
+3. Increase dropout to 0.2
+4. Try learning rate 3e-4
+5. Add nucleus sampling
+
+Expected improvement: Perplexity 206 → 150-180
+
+PHASE 2: Dataset Upgrade (1 week)
+--------------------------------
+1. Switch to WikiText-103
+2. Increase training to 30 epochs
+3. Add early stopping
+4. Implement beam search generation
+
+Expected improvement: Perplexity 150 → 80-100
+
+PHASE 3: Architecture Modernization (2-3 weeks)
+-------------------------------------------------
+1. Replace sinusoidal with RoPE
+2. Replace LayerNorm with RMSNorm
+3. Replace GELU with SwiGLU
+4. Implement KV cache
+5. Add mixed precision training
+
+Expected improvement: Perplexity 100 → 40-60
+
+PHASE 4: Scale Up (1-2 months)
+------------------------------
+1. Increase model to 100M-300M parameters
+2. Train on OpenWebText or similar
+3. Implement distributed training
+4. Add Flash Attention
+5. Train for longer (100+ epochs)
+
+Expected improvement: Perplexity 60 → 20-30
+
+PHASE 5: Production LLM (3-6 months)
+-----------------------------------
+1. Scale to 1B+ parameters
+2. Train on massive dataset (10B+ tokens)
+3. Implement RLHF (Reinforcement Learning from Human Feedback)
+4. Add instruction tuning
+5. Implement safety guardrails
+
+Expected: LLM capable of useful generation
+
+================================================================================
+IMMEDIATE ACTION ITEMS
+================================================================================
+
+RIGHT NOW (Can do today):
+1. Edit config_gpt.py:
+   - NUM_EPOCHS = 20
+   - DROPOUT = 0.2
+   - LEARNING_RATE = 3e-4
+
+2. Edit train_gpt.py:
+   - Add weight_decay=0.01 to optimizer
+   - Add early stopping logic
+
+3. Retrain the model with these changes
+
+THIS WEEK:
+1. Switch to WikiText-103 dataset
+2. Implement nucleus sampling
+3. Add beam search generation
+4. Test different hyperparameters
+
+THIS MONTH:
+1. Implement RoPE positional encoding
+2. Implement RMSNorm
+3. Implement SwiGLU
+4. Add KV cache for efficient generation
+
+================================================================================
+CONCLUSION
+================================================================================
+
+Current model (perplexity 206) is a good starting point but needs improvement.
+
+Key insights:
+- Model is overfitting (train << val perplexity)
+- Dataset is too small (only 2M tokens)
+- Architecture is basic (no modern components)
+- Training is insufficient (only 10 epochs)
+
+Improvement priority:
+1. More training data (most important)
+2. Better training hyperparameters
+3. Modern architecture components
+4. Larger model size
+5. Longer training
+
+The path to a good model: Data > Architecture > Scale
+
+Start with data improvements, then modernize architecture, then scale up.
+
+================================================================================
+END OF GUIDE
+================================================================================

@@ -1,0 +1,699 @@
+================================================================================
+GPT LANGUAGE MODEL - COMPLETE GUIDE
+================================================================================
+Concept, Implementation, Files, and Training Guide
+Generated: October 3, 2026
+Project: Decoder-Only Transformer for Language Modeling
+================================================================================
+
+TABLE OF CONTENTS
+1. CONCEPT AND ARCHITECTURE
+2. DIFFERENCES FROM ENCODER-DECODER
+3. IMPLEMENTATION DETAILS
+4. FILE STRUCTURE AND CODE
+5. TRAINING PROCESS
+6. USAGE INSTRUCTIONS
+7. CURRENT STATUS
+8. TROUBLESHOOTING
+
+================================================================================
+1. CONCEPT AND ARCHITECTURE
+================================================================================
+
+WHAT IS A GPT MODEL?
+-------------------
+GPT (Generative Pre-trained Transformer) is a decoder-only Transformer architecture
+designed for autoregressive language modeling. Unlike encoder-decoder models used for
+translation, GPT models generate text token by token, predicting the next token given
+all previous tokens.
+
+KEY CHARACTERISTICS:
+- Decoder-only architecture (no encoder)
+- Causal masking (future tokens are hidden during training)
+- Autoregressive generation (generates text token by token)
+- Language modeling objective (predict next token)
+- Foundation of modern LLMs (GPT, Llama, etc.)
+
+ARCHITECTURE DIAGRAM:
+-------------------
+Input tokens
+    ↓
+Embedding layer
+    ↓
+Positional encoding (sinusoidal)
+    ↓
+┌─────────────────────────┐
+│  Decoder Layer × 8      │
+│                         │
+│  Masked Self-Attention  │
+│  + Feed Forward         │
+│  + Layer Normalization  │
+└───────────┬─────────────┘
+            ↓
+    Output projection
+            ↓
+    Next token logits
+            ↓
+    Softmax + Sampling
+            ↓
+    Generated token
+
+TRAINING OBJECTIVE:
+-----------------
+Input:  "The quick brown fox"
+Target: "quick brown fox <EOS>"
+
+The model learns to predict each token given all previous tokens through
+cross-entropy loss on the shifted sequences.
+
+GENERATION PROCESS:
+-----------------
+1. Encode input prompt
+2. For each step:
+   - Get model predictions for next token
+   - Sample from probability distribution (with temperature/top-k)
+   - Append selected token to sequence
+   - Stop when EOS token generated or max length reached
+
+================================================================================
+2. DIFFERENCES FROM ENCODER-DECODER
+================================================================================
+
+ENCODER-DECODER (Original Translation Model):
+-----------------------------------------------
+Architecture:
+- Encoder: Processes input sequence
+- Decoder: Generates output sequence
+- Cross-attention: Decoder attends to encoder output
+- Task: Sequence-to-sequence (translation)
+
+Training:
+- Input: English sentence
+- Target: French sentence
+- Loss: Cross-entropy on target sequence
+- Evaluation: BLEU score
+
+Use Cases:
+- Translation
+- Summarization
+- Any sequence-to-sequence task
+
+DECODER-ONLY (GPT Model):
+-------------------------
+Architecture:
+- No encoder
+- Only decoder stack
+- Only self-attention with causal masking
+- Task: Language modeling (text generation)
+
+Training:
+- Input: Text prefix
+- Target: Next tokens (shifted sequence)
+- Loss: Cross-entropy on next token prediction
+- Evaluation: Perplexity
+
+Use Cases:
+- Text generation
+- Code generation
+- Foundation for LLMs
+- Few-shot learning
+
+COMPARISON TABLE:
+----------------
+Feature                | Encoder-Decoder | Decoder-Only (GPT)
+-----------------------|----------------|-------------------
+Encoder                | Yes             | No
+Decoder                | Yes             | Yes
+Cross-attention        | Yes             | No
+Causal masking          | Decoder only    | Yes
+Training objective     | Seq2Seq         | Next token
+Typical use case       | Translation     | Text generation
+Modern LLMs            | No              | Yes (GPT, Llama)
+
+================================================================================
+3. IMPLEMENTATION DETAILS
+================================================================================
+
+MODEL COMPONENTS:
+---------------
+
+1. MultiHeadAttention:
+   - Projects input to Q, K, V matrices
+   - Splits into multiple heads
+   - Computes attention scores: QK^T / √d_k
+   - Applies causal mask
+   - Softmax to get attention weights
+   - Weighted sum of values
+   - Concatenates heads and projects output
+
+2. FeedForward:
+   - Two linear layers with GELU activation
+   - Expands dimensionality (d_model → d_ff → d_model)
+   - Dropout for regularization
+
+3. GPTDecoderLayer:
+   - Masked self-attention
+   - Feed forward network
+   - Layer normalization (pre-norm style)
+   - Residual connections
+
+4. GPTModel:
+   - Token embeddings
+   - Positional encoding (sinusoidal)
+   - Stack of decoder layers
+   - Output projection to vocabulary
+   - Greedy/sampling generation
+
+CAUSAL MASKING:
+--------------
+Purpose: Prevent model from seeing future tokens during training
+
+Implementation:
+- Create lower triangular matrix: torch.tril(torch.ones(seq_len, seq_len))
+- Apply to attention scores before softmax
+- Ensures position i can only attend to positions ≤ i
+
+Example:
+For sequence of length 4:
+Mask:
+[[1, 0, 0, 0],
+ [1, 1, 0, 0],
+ [1, 1, 1, 0],
+ [1, 1, 1, 1]]
+
+Position 0 can see: [0]
+Position 1 can see: [0, 1]
+Position 2 can see: [0, 1, 2]
+Position 3 can see: [0, 1, 2, 3]
+
+POSITIONAL ENCODING:
+-------------------
+Purpose: Add position information to token embeddings
+
+Implementation (sinusoidal):
+- Even dimensions: sin(pos / 10000^(2i/d_model))
+- Odd dimensions: cos(pos / 10000^(2i/d_model))
+- Fixed, not learned
+- Can handle sequences longer than training
+
+GENERATION METHODS:
+-----------------
+1. Greedy decoding:
+   - Always pick highest probability token
+   - Fast but can produce repetitive text
+   - No randomness
+
+2. Temperature sampling:
+   - Control randomness of sampling
+   - Temperature < 1: more conservative
+   - Temperature > 1: more diverse
+   - Temperature = 1: standard softmax
+
+3. Top-k sampling:
+   - Only sample from top k most likely tokens
+   - Prevents low-probability tokens
+   - Balance between quality and diversity
+
+================================================================================
+4. FILE STRUCTURE AND CODE
+================================================================================
+
+FILE: config_gpt.py
+--------------------
+Purpose: Configuration for GPT model training
+
+Key parameters:
+- DEVICE: cuda/cpu selection
+- DATASET_NAME: Salesforce/wikitext
+- DATASET_CONFIG: wikitext-2-raw-v1
+- MAX_TRAIN_SAMPLES: None (use full dataset)
+- MAX_VAL_SAMPLES: None (use full dataset)
+- TOKENIZER_DIR: tokenizers_gpt
+- VOCAB_SIZE: 32,000
+- MAX_SEQ_LEN: 256
+- D_MODEL: 384
+- NUM_HEADS: 8
+- NUM_LAYERS: 8
+- D_FF: 1536
+- DROPOUT: 0.1
+- BATCH_SIZE: 32
+- LEARNING_RATE: 5e-4
+- NUM_EPOCHS: 10
+- WARMUP_STEPS: 2000
+- GRAD_CLIP: 1.0
+- CHECKPOINT_DIR: checkpoints_gpt
+- SAVE_EVERY: 2
+
+Rationale:
+- 384-dim: Balance between capacity and speed
+- 8 layers: Standard depth for small models
+- 32K vocab: Good size for English text
+- WikiText-2: Small, clean dataset for iteration
+- 10 epochs: Sufficient for convergence
+
+------------------------------------------------
+
+FILE: src/model_gpt.py
+--------------------
+Purpose: GPT model implementation
+
+Key classes:
+
+1. PositionalEncoding:
+   - Sinusoidal positional encoding
+   - Fixed, not learned
+   - Added to token embeddings
+
+2. MultiHeadAttention:
+   - Standard multi-head attention
+   - Q/K/V projections
+   - Head splitting and concatenation
+   - Scaling by √d_k
+   - Attention masking
+
+3. FeedForward:
+   - Two-layer MLP
+   - GELU activation
+   - Dropout for regularization
+
+4. GPTDecoderLayer:
+   - Masked self-attention
+   - Feed forward
+   - Layer normalization
+   - Residual connections
+
+5. GPTModel:
+   - Complete decoder-only model
+   - Forward pass for training
+   - Generation method for inference
+   - Causal mask creation
+
+Key methods:
+
+- forward(x): Training forward pass
+  - Embedding + positional encoding
+  - Apply causal mask
+  - Pass through decoder layers
+  - Output projection
+
+- make_causal_mask(tgt): Create causal mask
+  - Lower triangular matrix
+  - Proper shape for attention
+
+- generate(prompt, tokenizer, ...): Text generation
+  - Encode prompt
+  - Autoregressive generation loop
+  - Temperature and top-k sampling
+  - Stop at EOS or max length
+
+------------------------------------------------
+
+FILE: src/dataset_lm.py
+----------------------
+Purpose: Language modeling dataset loader
+
+Key functions:
+
+1. load_or_train_tokenizer():
+   - Load existing tokenizer or train new one
+   - Build BPE tokenizer on dataset text
+   - Save tokenizer for reuse
+
+2. LanguageModelingDataset:
+   - PyTorch Dataset for language modeling
+   - Load text from dataset
+   - Encode with tokenizer
+   - Shift sequences for next-token prediction
+   - Input: tokens[0:-1], Target: tokens[1:]
+
+3. load_datasets():
+   - Load train and validation splits
+   - Create tokenizers
+   - Return datasets and tokenizer
+
+Data format:
+- Input: [t1, t2, t3, t4, t5]
+- Target: [t2, t3, t4, t5, t6]
+- Model learns to predict t2 given t1, t3 given t1,t2, etc.
+
+------------------------------------------------
+
+FILE: train_gpt.py
+----------------
+Purpose: Training script for GPT model
+
+Key functions:
+
+1. create_model(vocab_size):
+   - Initialize GPTModel with configuration
+   - Move to device
+
+2. build_optimizer(model):
+   - AdamW optimizer with Transformer hyperparameters
+   - betas=(0.9, 0.98), eps=1e-9
+
+3. get_lr(step):
+   - Learning rate schedule with warmup
+   - Linear warmup then constant
+
+4. compute_loss(logits, targets, pad_id):
+   - Cross-entropy loss
+   - Ignore pad tokens
+   - No label smoothing (can be added)
+
+5. compute_perplexity(loss):
+   - Perplexity = exp(loss)
+   - Standard language modeling metric
+
+6. evaluate(model, dataloader, pad_id):
+   - Evaluation loop
+   - Compute validation loss and perplexity
+   - No generation during evaluation
+
+7. train_epoch(model, dataloader, optimizer, pad_id, step):
+   - Training loop
+   - Forward pass, loss computation
+   - Backward pass, gradient clipping
+   - Learning rate scheduling
+   - Progress tracking
+
+8. main():
+   - Load datasets
+   - Create model
+   - Training loop with checkpointing
+   - Save best model (lowest perplexity)
+
+Training details:
+- AdamW optimizer
+- Learning rate warmup
+- Gradient clipping (1.0)
+- Perplexity-based model selection
+- Checkpoint every 2 epochs
+
+------------------------------------------------
+
+FILE: generate_gpt.py
+--------------------
+Purpose: Text generation from trained GPT model
+
+Key functions:
+
+1. load_model(tokenizer, checkpoint_path):
+   - Load model architecture
+   - Load checkpoint weights
+   - Set to evaluation mode
+
+2. main():
+   - Parse command-line arguments
+   - Load tokenizer and model
+   - Generate text
+   - Print prompt and generation
+
+Command-line arguments:
+- --checkpoint: Path to model checkpoint
+- --prompt: Input text prompt
+- --max_tokens: Maximum tokens to generate
+- --temperature: Sampling temperature
+- --top_k: Top-k sampling (None for greedy)
+
+Example usage:
+python generate_gpt.py --prompt "The quick brown fox" --max_tokens 50
+python generate_gpt.py --prompt "Once upon a time" --temperature 0.8 --top_k 50
+
+================================================================================
+5. TRAINING PROCESS
+================================================================================
+
+DATASET: WikiText-2
+-------------------
+Source: Salesforce/wikitext
+Config: wikitext-2-raw-v1
+
+Statistics:
+- Training samples: 36,718
+- Validation samples: 3,760
+- Test samples: 4,358
+- Average length: ~200 tokens
+- Vocabulary: English Wikipedia text
+
+Advantages:
+- Clean, well-formatted text
+- Standard benchmark dataset
+- Suitable for language modeling
+- Fast to train on
+
+TOKENIZATION:
+------------
+- BPE (Byte Pair Encoding)
+- Vocabulary size: 32,000
+- Special tokens: <pad>, <unk>, <sos>, <eos>
+- Truncation to max_seq_len
+- Padding to max_seq_len
+
+TRAINING CONFIGURATION:
+----------------------
+Model:
+- Parameters: 38,803,712 (38.80M)
+- Architecture: 8 decoder layers, 384-dim
+- Sequence length: 256
+
+Training:
+- Batch size: 32
+- Learning rate: 5e-4
+- Epochs: 10
+- Warmup steps: 2,000
+- Gradient clipping: 1.0
+- Optimizer: AdamW
+
+Expected results:
+- Initial perplexity: ~100-200
+- Final perplexity: ~25-30 (WikiText-2 baseline)
+- Training time: 1-2 hours
+
+TRAINING STEPS:
+--------------
+1. Load and tokenize WikiText-2 dataset
+2. Create train/validation data loaders
+3. Initialize GPT model
+4. Training loop:
+   - Forward pass
+   - Compute loss
+   - Backward pass
+   - Gradient clipping
+   - Learning rate scheduling
+5. Validation after each epoch
+6. Save best checkpoint (lowest perplexity)
+7. Generate text samples for inspection
+
+LOSS FUNCTION:
+------------
+Cross-entropy loss on next token prediction:
+loss = -log(P(target_token | context_tokens))
+
+Training optimizes model to maximize probability of correct next token.
+
+EVALUATION METRICS:
+------------------
+Perplexity: exp(cross_entropy_loss)
+- Lower is better
+- Measures how "surprised" model is by text
+- Perplexity of 25 means model is 25x less random than uniform
+
+================================================================================
+6. USAGE INSTRUCTIONS
+================================================================================
+
+TRAINING:
+---------
+python train_gpt.py
+
+Expected output:
+Using device: cuda
+GPT Language Model Configuration:
+  Dataset: Salesforce/wikitext/wikitext-2-raw-v1
+  Model: d_model=384, layers=8
+  Parameters: Will be calculated after model creation
+Vocab size: 32000
+Training samples: 36718
+Validation samples: 3760
+Total parameters: 38,803,712 (38.80M)
+
+Epoch 1/10
+Training: 100%|██████████| 1148/1148 [XX:XX<00:00, X.XXit/s]
+Train loss: X.XXXX
+Evaluating: 100%|██████████| 118/118 [XX:XX<00:00, X.XXs/it]
+Val loss: X.XXXX | Perplexity: XX.XX
+Saved new best checkpoint.
+
+------------------------------------------------
+
+TEXT GENERATION:
+--------------
+Basic generation:
+python generate_gpt.py --prompt "The quick brown fox"
+
+With parameters:
+python generate_gpt.py --prompt "Once upon a time" --max_tokens 100 --temperature 0.8 --top_k 50
+
+Creative generation:
+python generate_gpt.py --prompt "In the year 2050," --temperature 1.2 --top_k 100
+
+------------------------------------------------
+
+CHECKPOINT MANAGEMENT:
+--------------------
+Checkpoints saved in: checkpoints_gpt/
+- best.pt: Best model (lowest perplexity)
+- epoch_2.pt, epoch_4.pt, etc.: Periodic checkpoints
+
+Resume training:
+Currently no resume functionality, but checkpoints can be loaded for generation.
+
+------------------------------------------------
+
+MODEL INSPECTION:
+--------------
+Load model programmatically:
+```python
+import torch
+from src.model_gpt import GPTModel
+import config_gpt as config
+
+# Load checkpoint
+checkpoint = torch.load('checkpoints_gpt/best.pt', weights_only=True)
+
+# Create model
+model = GPTModel(vocab_size=32000, d_model=384, num_layers=8, ...)
+
+# Load weights
+model.load_state_dict(checkpoint['model_state_dict'])
+model.eval()
+
+# Generate
+text = model.generate("Hello world", tokenizer, max_tokens=50)
+```
+
+================================================================================
+7. CURRENT STATUS
+================================================================================
+
+IMPLEMENTATION STATUS:
+--------------------
+✓ config_gpt.py - Configuration complete
+✓ src/model_gpt.py - Model implementation complete
+✓ src/dataset_lm.py - Dataset loader complete
+✓ train_gpt.py - Training script complete
+✓ generate_gpt.py - Generation script complete
+✓ DECODER_ONLY_PLAN.md - Planning document complete
+✓ README_GPT.md - Documentation complete
+
+TRAINING STATUS:
+---------------
+Status: Currently training
+Dataset: WikiText-2 (36,718 training samples)
+Model: 38.80M parameters
+Progress: Epoch 1/10 (in progress)
+Speed: ~3.85s/batch
+Estimated completion: 1-2 hours
+
+Known issues:
+- Training speed is slower than expected (3.85s/batch)
+- No checkpoint resumption implemented
+- No mixed precision training
+
+FIXES APPLIED:
+------------
+1. Dataset name correction: "wikitext" → "Salesforce/wikitext"
+2. Causal mask shape fix: Removed incorrect batch_size unpacking
+
+================================================================================
+8. TROUBLESHOOTING
+================================================================================
+
+COMMON ISSUES:
+
+1. Dataset loading error:
+   Error: Repository id must be 'namespace/name'
+   Fix: Use "Salesforce/wikitext" instead of "wikitext"
+
+2. Causal mask error:
+   Error: too many values to unpack (expected 2)
+   Fix: Remove batch_size unpacking in make_causal_mask
+
+3. Out of memory:
+   Error: CUDA out of memory
+   Fix: Reduce BATCH_SIZE or MAX_SEQ_LEN in config_gpt.py
+
+4. Slow training:
+   Issue: Training slower than expected
+   Fix: Reduce batch size, check GPU utilization, ensure no other processes
+
+5. Poor generation quality:
+   Issue: Generated text is nonsensical
+   Fix: Train longer, adjust temperature, check dataset quality
+
+6. NaN loss:
+   Error: Loss becomes NaN during training
+   Fix: Reduce learning rate, check gradient clipping, ensure data normalization
+
+PERFORMANCE OPTIMIZATION:
+------------------------
+To speed up training:
+1. Reduce MAX_SEQ_LEN from 256 to 128
+2. Reduce BATCH_SIZE from 32 to 16
+3. Use mixed precision training (torch.cuda.amp)
+4. Reduce NUM_LAYERS from 8 to 6
+5. Use smaller vocabulary (16K instead of 32K)
+
+To improve generation quality:
+1. Train for more epochs
+2. Use larger dataset (WikiText-103)
+3. Add beam search
+4. Implement nucleus sampling (top-p)
+5. Add modern components (RoPE, RMSNorm, SwiGLU)
+
+DEBUGGING TIPS:
+--------------
+1. Check dataset samples:
+   print(next(iter(train_dataset)))
+
+2. Monitor gradients:
+   for name, param in model.named_parameters():
+       if param.grad is not None:
+           print(f"{name}: {param.grad.norm()}")
+
+3. Visualize attention:
+   Extract attention weights from specific layer
+   Plot attention patterns
+
+4. Sample generation during training:
+   Add generation step to validation loop
+   Monitor text quality over epochs
+
+================================================================================
+CONCLUSION
+================================================================================
+
+This GPT implementation provides a complete decoder-only Transformer for
+language modeling. It demonstrates:
+
+1. Architectural understanding of decoder-only models
+2. Practical implementation of causal masking
+3. Language modeling training pipeline
+4. Text generation with sampling methods
+5. Foundation for modern LLM architectures
+
+The model is currently training on WikiText-2 and should achieve reasonable
+perplexity (~25-30) within 1-2 hours. Once trained, it can generate coherent
+English text and serve as a stepping stone to more advanced LLM implementations.
+
+Next steps after training:
+1. Evaluate generation quality
+2. Scale to larger datasets
+3. Add modern architecture components
+4. Implement efficient generation (KV cache)
+5. Explore scaling laws
+
+================================================================================
+END OF GPT MODEL GUIDE
+================================================================================

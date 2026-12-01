@@ -1,0 +1,63 @@
+import os
+import sys
+import torch
+
+sys.path.insert(0, os.path.dirname(__file__))
+
+import config_fast as config
+from src.model import Transformer
+from src.tokenizer_utils import load_tokenizer, get_tokenizer_paths
+
+
+def load_model(src_tokenizer, tgt_tokenizer, checkpoint_path):
+    model = Transformer(
+        src_vocab_size=src_tokenizer.get_vocab_size(),
+        tgt_vocab_size=tgt_tokenizer.get_vocab_size(),
+        d_model=config.D_MODEL,
+        num_heads=config.NUM_HEADS,
+        num_encoder_layers=config.NUM_ENCODER_LAYERS,
+        num_decoder_layers=config.NUM_DECODER_LAYERS,
+        d_ff=config.D_FF,
+        max_len=config.MAX_SEQ_LEN,
+        dropout=config.DROPOUT,
+    ).to(config.DEVICE)
+    checkpoint = torch.load(checkpoint_path, map_location=config.DEVICE, weights_only=True)
+    model.load_state_dict(checkpoint["model_state_dict"])
+    model.eval()
+    return model
+
+
+def translate_sentence(model, src_tokenizer, tgt_tokenizer, sentence):
+    encoded = src_tokenizer.encode(sentence)
+    src_ids = encoded.ids
+    pad_id = src_tokenizer.token_to_id("<pad>")
+    while len(src_ids) < config.MAX_SEQ_LEN:
+        src_ids.append(pad_id)
+    src_ids = src_ids[: config.MAX_SEQ_LEN]
+    src_tensor = torch.tensor([src_ids], dtype=torch.long, device=config.DEVICE)
+
+    sos_id = tgt_tokenizer.token_to_id("<sos>")
+    eos_id = tgt_tokenizer.token_to_id("<eos>")
+    output = model.greedy_decode(src_tensor, sos_id, eos_id, max_len=config.MAX_SEQ_LEN)
+    return tgt_tokenizer.decode(output[0].tolist(), skip_special_tokens=True)
+
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--checkpoint", default=os.path.join(config.CHECKPOINT_DIR, "best.pt"))
+    parser.add_argument("--sentence", default="Hello, how are you?")
+    args = parser.parse_args()
+
+    src_path, tgt_path = get_tokenizer_paths(config.TOKENIZER_DIR, config.SRC_LANG, config.TGT_LANG)
+    src_tokenizer = load_tokenizer(src_path)
+    tgt_tokenizer = load_tokenizer(tgt_path)
+    model = load_model(src_tokenizer, tgt_tokenizer, args.checkpoint)
+
+    translation = translate_sentence(model, src_tokenizer, tgt_tokenizer, args.sentence)
+    print(f"EN: {args.sentence}")
+    print(f"FR: {translation}")
+
+
+if __name__ == "__main__":
+    main()

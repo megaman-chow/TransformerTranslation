@@ -1,0 +1,9 @@
+{
+  "dataset": "Helsinki-NLP/opus-100",
+  "config": "en-fr",
+  "src_lang": "en",
+  "tgt_lang": "fr",
+  "vocab_size": 16000,
+  "max_seq_len": 192,
+  "training_data_sha256": "05bdd2936d9ff9eafaaa35720f5186640ede70cdc6a9c2210c242f9fe50827c4"
+}

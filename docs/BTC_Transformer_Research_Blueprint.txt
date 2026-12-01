@@ -1,0 +1,940 @@
+BTC TRANSFORMER
+From a Minimal Translation Transformer to a Multi-Scale Bitcoin Market Dynamics
+Model
+Research Blueprint
+Architecture • Data Representation • Training • Multi-Scale Dynamics • Validation •
+Inference • Research Roadmap
+
+Core idea
+A Transformer does not fundamentally need English and French. It learns relationships across
+sequences. For BTC research, the sequence can be a carefully constructed stream of market
+states, numerical features, symbolic states, and multi-timeframe information. The objective
+becomes learning market-state transitions rather than translating language.
+
+Important research principle
+The model must never receive information that would not have been available at the prediction
+cutoff. A sophisticated model with leakage is not a forecasting model.
+
+BTC Transformer Research Blueprint
+
+Page 1
+
+1. Executive Overview
+The existing project is a minimal PyTorch encoder-decoder Transformer for English-to-French
+translation. It uses a 256-dimensional representation, 3 encoder layers, 3 decoder layers, 8 attention
+heads, a 16K BPE vocabulary, roughly 50K training examples, AdamW, warmup, and BLEU
+evaluation.
+The proposed evolution is to turn the project into a Transformer research laboratory and eventually a
+BTC market-dynamics model. The most important architectural transition is from encoder-decoder
+translation to decoder-only sequence modeling for next-state prediction.
+MINIMAL TRANSFORMER
+↓
+FULL ORIGINAL TRANSFORMER
+↓
+DECODER-ONLY LANGUAGE MODEL
+↓
+MODERN TRANSFORMER
+↓
+MULTI-SCALE BTC TRANSFORMER
+↓
+RESEARCH-GRADE MARKET DYNAMICS SYSTEM
+
+The purpose is not to assume that a Transformer can predict BTC profitably. The purpose is to
+build a rigorous model that can test whether historical market-state structure contains repeatable
+predictive information, especially across multiple temporal scales.
+
+2. What the Current Transformer Teaches
+The current architecture is an excellent educational baseline because it exposes the essential
+mechanics of the original Transformer:
+• Token embeddings and positional information.
+• Multi-head self-attention.
+• Feed-forward networks.
+• Residual connections and normalization.
+• Encoder-decoder cross-attention.
+• Causal masking in the decoder.
+• Teacher forcing and shifted targets.
+• Autoregressive greedy decoding.
+• AdamW optimization, warmup, validation, and BLEU.
+
+Conceptually:
+English tokens
+↓
+Encoder
+↓
+encoded representation
+↓
+Decoder
+↓
+French tokens
+
+BTC Transformer Research Blueprint
+
+Page 2
+
+The key lesson is that the architecture is fundamentally a sequence-processing machine. Changing
+the vocabulary and objective allows the same underlying idea to be applied to non-language
+sequences.
+
+3. The BTC Analogy
+Instead of learning:
+English tokens → Transformer → French tokens
+
+we can learn:
+BTC market sequence → Transformer → next BTC market state
+
+A basic numerical sequence could contain timestamped price, volume, return, velocity, acceleration,
+volatility and other features. The Transformer receives a historical window and predicts a future
+state or distribution.
+t-100 ... t-3 ... t-2 ... t-1 | t
+historical information | target
+↑
+information cutoff
+
+4. Do Not Start With Raw Price Alone
+Raw price contains useful information but is a poor representation of the complete research
+hypothesis. A BTC Pulse Transformer should expose the model to representations of market motion
+and state.
+
+Candidate continuous features:
+• Log returns or percentage returns.
+• Normalized velocity.
+• Normalized acceleration.
+• Volume and volume changes.
+• Realized volatility.
+• Range and candle-body measures.
+• Wick/rejection ratios.
+• RSI and Bollinger position, when used carefully.
+• Pivot-derived distances.
+• Phase, phase velocity, instantaneous frequency, amplitude, and uncertainty from the Pulse
+framework.
+
+Candidate categorical or discretized states:
+• Direction: UP / DOWN / NEUTRAL.
+• Region: EMERGENCE / EXPANSION / DECELERATION.
+• Pulse phase bucket.
+• Volatility regime.
+
+BTC Transformer Research Blueprint
+
+Page 3
+
+• Trend regime.
+• Pivot or structural state.
+• Frequency regime: fixed / drifting / modulated / intermittent / uncertain.
+The model can therefore combine continuous and symbolic information rather than forcing
+everything into one representation.
+
+5. A Market-Language Representation
+A useful experiment is to create a discrete vocabulary of market states. For example:
+UP_EXPAND_FAST
+UP_EXPAND_SLOW
+UP_DECELERATE
+TURNING_TOP
+DOWN_EXPAND_SLOW
+DOWN_EXPAND_FAST
+DOWN_DECELERATE
+TURNING_BOTTOM
+
+A historical sequence could then resemble:
+UP_EXPAND_FAST
+UP_EXPAND_FAST
+UP_EXPAND_SLOW
+UP_DECELERATE
+TURNING_TOP
+DOWN_EXPAND_SLOW
+DOWN_EXPAND_FAST
+...
+
+The Transformer would learn transition probabilities between market states. This is analogous to
+language modeling, except the vocabulary describes market dynamics.
+
+However, symbolic states should not replace numerical information. A stronger design is to combine
+continuous features, discrete state embeddings, and temporal/multi-timeframe embeddings.
+
+6. The Multi-Scale BTC Transformer
+This is where the project connects directly to the BTC Pulse Clock research. Instead of giving the
+model only one timeframe, the model can observe synchronized states from multiple resolutions.
+BTC MARKET
+■
+■■■■■■■■■■■■■■■■■■■■■■■■■■■■■
+↓ ↓ ↓
+1m 5m 1H
+■ ■ ■
+■■■■■■■■■■■■■■■■■■■■■■■■■■■■■
+↓
+MULTI-SCALE MODEL
+↓
+■■■■■■■■■■■■■■■■■■■■■■■■■■■■■
+↓ ↓ ↓
+phase frequency amplitude
+
+A richer version could include 1m, 2m, 5m, 15m, 1h, 4h and daily representations, depending on the
+research question and available data.
+
+The model could predict several future quantities simultaneously:
+• Next return or return distribution.
+
+BTC Transformer Research Blueprint
+
+Page 4
+
+• Future phase.
+• Phase velocity.
+• Instantaneous frequency.
+• Amplitude.
+• Directional state.
+• Volatility regime.
+• Probability of a state transition.
+A modern decoder-only block can look conceptually like:
+Token Embedding
+↓
+RMSNorm
+↓
+RoPE + GQA Attention
+↓
+Residual
+↓
+RMSNorm
+↓
+SwiGLU / gated FFN
+↓
+Residual
+↓
+Repeat N layers
+↓
+Output projection
+↓
+Prediction
+
+Modern components worth implementing as configurable
+modules:
+• RMSNorm and LayerNorm.
+• Pre-normalization and alternative normalization layouts.
+• RoPE positional embeddings.
+• Multi-head, multi-query, and grouped-query attention.
+• Flash-style attention kernels when available.
+• SwiGLU/GeGLU-style gated feed-forward networks.
+• Weight tying.
+• Configurable initialization and dropout.
+• KV caching for autoregressive inference.
+
+8. Attention: From Basic to Advanced
+The basic implementation computes queries, keys and values, scales attention scores, applies a
+mask, normalizes with softmax, combines values, and projects the result. A research implementation
+should make this machinery inspectable and configurable.
+Q = X W_Q
+K = X W_K
+V = X W_V
+
+BTC Transformer Research Blueprint
+
+Page 5
+
+scores = Q K■ / sqrt(d_k)
+scores = scores + mask
+weights = softmax(scores)
+output = weights V
+
+Advanced attention variants can reduce inference memory or computation. GQA, for example, uses
+many query heads with fewer shared key/value heads, reducing the size of the KV cache.
+
+9. Positional Information and Long Context
+A minimal Transformer may use sinusoidal positional encoding. A modern research model can
+instead use RoPE and then experiment with context extension techniques.
+Position
+↓
+rotate Q
+rotate K
+↓
+position-aware attention
+
+For BTC research, context length is a scientific variable. A longer sequence may expose more
+cycles, but it also increases compute and may make the model learn stale or regime-specific
+relationships. Context length should therefore be evaluated rather than assumed to be beneficial.
+
+10. The Feed-Forward Network
+A basic Transformer often uses a linear → activation → linear block. Modern LLMs commonly use
+gated variants such as SwiGLU.
+■■■ Linear ■■ SiLU ■■■
+Input ■■■■■■■■■ × ■■■ Linear ■■ Output
+■■■ Linear ■■■■■■■■■■■■■
+
+The research framework should make the FFN type and expansion ratio configurable so experiments
+can compare architectures under controlled conditions.
+
+11. Training System
+Once the architecture is expanded, the training system becomes almost as important as the model
+itself.
+• AdamW and alternative optimizers where appropriate.
+• Learning-rate schedules and warmup.
+• Gradient clipping.
+• Gradient accumulation.
+• Mixed precision, especially BF16 on supported GPUs.
+• Activation checkpointing.
+• Checkpoint save/resume.
+• Experiment configuration and reproducible seeds.
+• Distributed data/model training when scale requires it.
+• Throughput, memory and utilization metrics.
+
+BTC Transformer Research Blueprint
+
+Page 6
+
+The system should record configuration, dataset version, feature version, cutoff rules, model hash
+and evaluation results so experiments are reproducible.
+
+12. Data Engineering Is Part of the Model
+For BTC research, data construction is not a minor preprocessing step. It defines what the model is
+allowed to know.
+Raw market data
+↓
+Timestamp normalization
+↓
+Data quality checks
+↓
+Corporate/exchange/data-source consistency checks
+↓
+Feature calculation
+↓
+Multi-timeframe alignment
+↓
+Information-cutoff enforcement
+↓
+Sequence construction
+↓
+Train / validation / test split
+
+Every derived feature must be audited for look-ahead. Features that use future candles,
+future-confirmed pivots, or hindsight-calibrated parameters can leak information even when the
+raw price sequence itself is clean.
+
+13. The Information-Cutoff Rule
+This should be a hard architectural rule rather than a guideline.
+PAST FUTURE
+■■■■■■■■■■■■■■■■■■■●■■■■■■■■■■■■■■■■■■■■■■■■
+↑
+information cutoff
+INPUT: t-N ... t-3 t-2 t-1
+TARGET: t, t+1, t+2 ...
+
+At cutoff t, every feature must be computable using information known at or before t. This applies to
+pivot labels, phase estimates, frequency estimates, normalization parameters, rolling statistics and
+multi-timeframe aggregation.
+
+14. Multi-Task Prediction
+Rather than training only on a single next-price target, the model can have multiple prediction
+heads.
+Transformer
+■
+■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■
+↓ ↓ ↓
+Return Head Phase Head Frequency Head
+■ ■ ■
+↓ ↓ ↓
+distribution phase frequency
+■
+■■■■■■■■■■■■■■■■
+↓ ↓
+Volatility Head State Head
+
+BTC Transformer Research Blueprint
+
+Page 7
+
+A combined objective might be a weighted sum of task losses. The weights should be treated as
+experimental hyperparameters and evaluated out-of-sample.
+
+15. What the Model Should Predict
+Several target formulations are possible. They answer different scientific questions.
+Target
+
+Example
+
+Research question
+
+Next return
+
+r(t+1)
+
+Does the history contain short-horizon predictive information?
+
+Multi-step return
+
+r(t+1...t+k)
+
+Does information persist across a horizon?
+
+Phase
+
+phase(t+k)
+
+Can future oscillatory position be inferred?
+
+Phase velocity
+
+dphase/dt
+
+Can movement through the cycle be forecast?
+
+Frequency
+
+f(t+k)
+
+Can changing cycle rate be anticipated?
+
+Amplitude
+
+A(t+k)
+
+Can future oscillation strength be estimated?
+
+State
+
+EXPANSION / DECELERATION
+
+Can market-state transitions be learned?
+
+Distribution
+
+P(return bins)
+
+How uncertain is the future?
+
+16. The Pulse Clock Connection
+The proposed model can ingest the state representation already developed in the BTC Pulse Clock
+research: hemispheric direction, emergence/expansion/deceleration regions, phase uncertainty,
+dynamic frequency, amplitude and evidence provenance.
+PULSE CLOCK STATE
+■
+■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■
+↓ ↓ ↓
+Hemisphere Region Dynamics
+UP / DOWN EMERGENCE frequency
+EXPANSION amplitude
+DECELERATION phase velocity
+TURNING uncertainty
+■
+↓
+Transformer sequence
+
+The crucial scientific question is not whether the clock visualization looks compelling. It is
+whether the extracted state variables improve strictly out-of-sample prediction compared with
+simpler baselines and appropriate null models.
+
+17. Symbolic + Continuous + Temporal
+Embeddings
+A strong representation can combine three information channels:
+Continuous features
+returns, velocity, acceleration, volume, volatility
+■
+▼
+numerical embedding
+Symbolic state
+direction, region, regime, phase bucket
+■
+▼
+
+BTC Transformer Research Blueprint
+
+Page 8
+
+state embedding
+Temporal context
+1m, 5m, 15m, 1h, 4h, 1D
+■
+▼
+timeframe embedding
+↓
+combined token
+↓
+Transformer
+
+This allows the model to distinguish, for example, a high-velocity expansion on a 1-minute scale
+from a high-velocity expansion on a 4-hour scale.
+
+18. Inference Engine
+A research-grade implementation should not stop at model.forward(). Build an explicit generation
+and inference layer.
+• KV cache for autoregressive generation.
+• Greedy decoding.
+• Temperature sampling.
+• Top-k and top-p sampling where relevant.
+• Batch inference.
+• Sequence padding and masking.
+• Streaming predictions.
+• Latency and throughput benchmarks.
+For forecasting, generation can mean repeatedly predicting future state tokens or rolling the model
+forward over future time steps. Every rollout should preserve the same information-cutoff discipline
+as training.
+
+19. Evaluation: The Part That Prevents
+Self-Deception
+A low training loss or high validation metric is not sufficient evidence of a useful market model.
+Financial time series are non-stationary, highly autocorrelated and vulnerable to leakage and regime
+dependence.
+
+Evaluation should include:
+• Strict chronological train/validation/test splits.
+• Walk-forward evaluation.
+• Multiple market regimes.
+• Different prediction horizons.
+• Simple baselines such as persistence, moving-average and volatility-aware baselines.
+
+BTC Transformer Research Blueprint
+
+Page 9
+
+• Ablations removing Pulse features.
+• Ablations removing individual timeframes.
+• Feature-shuffled and label-shuffled controls.
+• Synthetic oscillators with known periods and drift.
+• Null models and surrogate data.
+• Transaction-cost-aware downstream analysis if trading relevance is eventually studied.
+The model should first demonstrate predictive structure before any claim about trading utility is
+made.
+
+20. Null Models and Surrogate Tests
+Your existing Pulse research already emphasizes surrogate null models. The Transformer should
+inherit that discipline.
+REAL BTC
+■
+■■■ Transformer
+■
+■■■ Evaluation
+SURROGATE DATA
+■
+■■■ Transformer
+■
+■■■ Same evaluation
+Compare distributions
+of performance, not just
+one headline metric.
+
+Useful controls can include IID/shuffled data, phase-randomized surrogates, block-shuffled
+sequences and other null constructions appropriate to the specific hypothesis. The exact null must
+preserve or destroy the property under investigation intentionally.
+
+21. Scaling the Model
+The model can grow through controlled configurations rather than arbitrary size increases.
+Stage
+
+d_model
+
+Layers
+
+Heads
+
+Purpose
+
+Tiny
+
+128–256
+
+2–4
+
+4–8
+
+Unit tests and fast experiments
+
+Small
+
+384–512
+
+6–8
+
+6–8
+
+Architecture experiments
+
+Medium
+
+768
+
+12
+
+12
+
+Serious single-GPU research where hardware permits
+
+Large
+
+1024+
+
+20+
+
+16+
+
+Scale studies; hardware dependent
+
+The goal is not to maximize parameters. The goal is to determine whether additional capacity
+produces robust, out-of-sample improvements.
+
+22. Mixture-of-Experts Extension
+A later research branch can replace a dense FFN with sparse experts.
+
+BTC Transformer Research Blueprint
+
+Page 10
+
+Token
+■
+Router
+■■■■■■■■■■■
+↓ ↓
+Expert 3 Expert 7
+■ ■
+■■■■■■■■■■■
+↓
+Output
+
+This enables experiments with larger total parameter counts while activating only a subset of
+experts for each token. It also introduces routing and load-balancing questions that are themselves
+research variables.
+
+23. Multimodal Future
+The same framework could eventually accept market data alongside external modalities, provided
+each modality is aligned without future leakage.
+Price/Volume ■■■
+Indicators ■■■■■■
+Pulse states ■■■■
+News/text ■■■■■■■■■■ Fusion / Transformer ■■■ Outputs
+On-chain data ■■■
+Social data ■■■■■
+
+This is a later-stage direction. The initial research should isolate BTC market dynamics so that the
+effect of each additional information source can be measured.
+
+24. Post-Training and Adaptation
+If the project later becomes a general market reasoning model, additional training stages can be
+explored after pretraining:
+• Supervised fine-tuning on curated market-analysis examples.
+• LoRA/QLoRA for efficient adaptation.
+• Preference optimization for specific response formats.
+• Tool-use training for calculators, data retrieval and analysis workflows.
+• Structured-output training for machine-readable signals.
+These are downstream layers. They should not replace rigorous base-model evaluation.
+
+25. Proposed Repository: Transformer Lab
+transformer-lab/
+■■■ src/
+■ ■■■ models/
+■ ■ ■■■ transformer.py
+■ ■ ■■■ decoder.py
+■ ■ ■■■ encoder.py
+■ ■ ■■■ attention.py
+■ ■ ■■■ gqa.py
+■ ■ ■■■ moe.py
+■ ■ ■■■ rope.py
+■ ■ ■■■ normalization.py
+■ ■ ■■■ ffn.py
+■ ■ ■■■ embeddings.py
+■ ■■■ training/
+■ ■ ■■■ trainer.py
+
+BTC Transformer Research Blueprint
+
+Page 11
+
+■ ■ ■■■ optimizer.py
+■ ■ ■■■ scheduler.py
+■ ■ ■■■ checkpointing.py
+■ ■ ■■■ precision.py
+■ ■■■ data/
+■ ■ ■■■ tokenizer.py
+■ ■ ■■■ dataset.py
+■ ■ ■■■ streaming.py
+■ ■ ■■■ packing.py
+■ ■ ■■■ filtering.py
+■ ■■■ inference/
+■ ■ ■■■ generate.py
+■ ■ ■■■ kv_cache.py
+■ ■ ■■■ sampler.py
+■ ■ ■■■ batching.py
+■ ■■■ evaluation/
+■ ■ ■■■ perplexity.py
+■ ■ ■■■ benchmarks.py
+■ ■ ■■■ evaluation.py
+■ ■■■ experiments/
+■ ■■■ attention.py
+■ ■■■ rope.py
+■ ■■■ scaling.py
+■ ■■■ moe.py
+■■■ configs/
+■ ■■■ tiny.yaml
+■ ■■■ small.yaml
+■ ■■■ medium.yaml
+■ ■■■ large.yaml
+■■■ scripts/
+■ ■■■ train.py
+■ ■■■ evaluate.py
+■ ■■■ generate.py
+■ ■■■ benchmark.py
+■■■ checkpoints/
+■■■ experiments/
+■■■ logs/
+
+26. Configuration-Driven Experiments
+Architecture should be controlled by configuration so experiments remain reproducible.
+model:
+architecture: decoder
+d_model: 768
+n_layers: 12
+n_heads: 12
+n_kv_heads: 4
+attention:
+type: gqa
+positional_encoding: rope
+normalization:
+type: rmsnorm
+ffn:
+type: swiglu
+training:
+precision: bf16
+optimizer: adamw
+learning_rate: 0.0003
+warmup_steps: 2000
+inference:
+kv_cache: true
+
+This makes it possible to run controlled comparisons instead of repeatedly editing model source
+code.
+
+BTC Transformer Research Blueprint
+
+Page 12
+
+27. Recommended Development Roadmap
+Phase
+
+Objective
+
+Core work
+
+Phase 1
+
+Audit the current English→French implementation
+Verify attention, masks, positional encoding, shifted targets, loss masking, decod
+
+Phase 2
+
+Build a decoder-only Transformer
+
+Use next-token prediction on a small text corpus.
+
+Phase 3
+
+Modernize the architecture
+
+Add RMSNorm, RoPE, SwiGLU and GQA as independent modules.
+
+Phase 4
+
+Build the BTC data layer
+
+Create leakage-safe OHLCV, physics and Pulse features.
+
+Phase 5
+
+Train a BTC baseline
+
+Predict next return/state with a small Transformer.
+
+Phase 6
+
+Add multi-scale inputs
+
+Align 1m/5m/15m/1h/4h or other research resolutions.
+
+Phase 7
+
+Add Pulse targets
+
+Predict phase, frequency, amplitude and state transitions.
+
+Phase 8
+
+Validation framework
+
+Walk-forward tests, baselines, ablations and surrogate nulls.
+
+Phase 9
+
+Scale studies
+
+Measure the effect of model size, context and feature sets.
+
+Phase 10
+
+Research extensions
+
+MoE, multimodal inputs, efficient inference and post-training.
+
+28. A Concrete First BTC Experiment
+Do not start with the largest possible model. Start with a falsifiable experiment.
+INPUT
+-----A rolling window of BTC market states.
+Features:
+- log return
+- normalized velocity
+- normalized acceleration
+- volume change
+- realized volatility
+- RSI / Bollinger position
+- Pulse phase
+- phase velocity
+- amplitude
+- frequency
+- directional state
+- region
+- phase uncertainty
+TIMEFRAMES
+---------1m + 5m + 15m + 1h
+TARGET
+-----Next 1m / 5m / 15m return distribution
++ future state
+BASELINES
+--------Persistence
+Moving-average
+Simple MLP
+LSTM/GRU
+Small Transformer
+VALIDATION
+---------Chronological split
+Walk-forward evaluation
+Leakage audit
+Surrogate/null controls
+Ablations
+
+BTC Transformer Research Blueprint
+
+Page 13
+
+This experiment can answer a concrete question: does the structured multi-scale representation
+provide predictive information beyond simple baselines?
+
+29. What 'Success' Means
+For this project, success should not initially be defined as 'the model makes money.' A stronger
+scientific progression is:
+• The pipeline is leakage-safe.
+• The model learns the training distribution as expected.
+• It generalizes to a held-out chronological period.
+• Its performance survives walk-forward evaluation.
+• Pulse-derived features add measurable information in ablations.
+• The effect persists across more than one market regime.
+• Surrogate/null controls behave as expected.
+• Only after these are established should downstream trading utility be investigated.
+
+30. The Bigger Picture
+The exciting part is not simply replacing French with BTC. The deeper project is to build a
+sequence-learning system in which market dynamics are represented explicitly enough that the
+Transformer can test hypotheses about temporal structure.
+BTC MARKET
+MICRO ■■■■■■■■■■■■■■■■■
+MESO ■■■■■■■■■■■■■■■■■■
+MACRO ■■■■■■■■■■■■■■■■■
+↓
+MULTI-SCALE STATE
+↓
+TRANSFORMER CORE
+↓
+■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■
+↓ ↓ ↓
+PHASE FREQUENCY AMPLITUDE
+■ ■ ■
+■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■
+↓
+FUTURE STATE
+↓
+OUT-OF-SAMPLE TEST
+
+This creates a bridge between your BTC Pulse Clock research and modern sequence-modeling
+techniques. The Transformer becomes a hypothesis-testing engine for market-state sequences,
+while the Pulse framework supplies structured dynamical variables and falsifiable predictions.
+
+31. Final Blueprint
+The long-term architecture can be summarized as:
+RAW BTC DATA
+↓
+DATA QUALITY + TIME ALIGNMENT
+↓
+LEAKAGE-SAFE FEATURE ENGINE
+
+BTC Transformer Research Blueprint
+
+Page 14
+
+↓
+MULTI-SCALE MARKET STATE
+■■■ continuous features
+■■■ symbolic states
+■■■ Pulse phase
+■■■ frequency
+■■■ amplitude
+■■■ uncertainty
+■■■ timeframe embeddings
+↓
+MODERN DECODER-ONLY TRANSFORMER
+■■■ RoPE
+■■■ RMSNorm
+■■■ GQA
+■■■ SwiGLU
+■■■ optional MoE
+↓
+MULTI-TASK PREDICTION
+■■■ return distribution
+■■■ phase
+■■■ frequency
+■■■ amplitude
+■■■ direction
+■■■ state transition
+↓
+WALK-FORWARD VALIDATION
+■■■ baselines
+■■■ ablations
+■■■ surrogate/null models
+■■■ regime analysis
+↓
+RESEARCH RESULTS
+↓
+OPTIONAL DOWNSTREAM TRADING STUDY
+
+The immediate next step is not to build the maximal system all at once. Build the smallest
+version that can test one clear BTC hypothesis, then expand the architecture only when the
+evidence justifies it.
+
+Appendix A — Core Terminology
+Transformer: A neural sequence architecture based primarily on attention and feed-forward
+transformations.
+Decoder-only model: An autoregressive Transformer trained to predict future tokens/states from
+prior context.
+GQA: Grouped-Query Attention: multiple query heads share fewer key/value heads, reducing
+KV-cache memory.
+RoPE: Rotary positional embeddings that encode relative positional information by rotating
+query/key representations.
+RMSNorm: A normalization method based on root-mean-square magnitude rather than
+mean-centering.
+SwiGLU: A gated feed-forward architecture using a SiLU-style activation.
+KV cache: Stored key/value activations reused during autoregressive inference.
+MoE: Mixture-of-Experts: a sparse architecture in which routing selects a subset of expert networks.
+Walk-forward evaluation: Repeated chronological train/test evaluation that mimics deployment
+through time.
+
+BTC Transformer Research Blueprint
+
+Page 15
+
+Information cutoff: The latest timestamp whose information may influence a prediction.
+
+Appendix B — Research Discipline
+A model can be technically impressive and still fail as a scientific forecasting system if the dataset,
+labels, feature construction, or evaluation leak future information. Every experiment should
+therefore record the data cutoff, feature computation rules, model configuration, random seeds,
+training window, evaluation window and exact code/config version.
+This blueprint is intentionally ambitious, but it is designed to be built incrementally. The current
+translation Transformer is the foundation; the BTC system is the research direction.
+
+BTC Transformer Research Blueprint
+
+Page 16
+
+

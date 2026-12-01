@@ -1,0 +1,858 @@
+RESEARCH BLUEPRINT / CONTROLLED EXPERIMENT
+
+   BTC Market-State
+   A/B Transformer
+   Comparison
+   Two representations. One model family. One leakage-safe evaluation
+   protocol.
+
+   MODEL A Direct BTC market-state representation
+   MODEL B Direct market state + validated oscillation state
+
+Primary research question
+Does adding causal, uncertainty-aware oscillation features improve out-of-sample BTC forecasting beyond
+the information already available in direct price, candle, volume, momentum and volatility features?
+
+ Scientific stance
+ Oscillations are a testable hypothesis about market dynamics, not an assumed fact. A spectral peak or
+ visually convincing cycle is only a candidate. Model B earns inclusion only if its features are causal,
+ independently validated against appropriate nulls, and improve held-out results.
+
+Version 1.0 | October 2026 | Implementation specification
+
+ Document map
+   Section         Contents
+
+   01              Research question, hypotheses and decision rule
+
+   02              Experimental design: what changes and what stays fixed
+
+   03              Data contracts, timestamps and causal alignment
+
+   04              Model A: direct market-state representation
+
+   05              Model B: oscillation-aware representation
+
+   06              Oscillation feature qualification and detector validation
+
+   07              Targets and sample construction
+
+   08              Modern causal Transformer architecture
+
+   09              Model configurations and parameter matching
+
+   10              Training procedure and reproducibility
+
+   11              Walk-forward evaluation
+
+   12              Statistical comparison and reporting
+
+   13              Ablations, null controls and failure analysis
+
+   14              Repository structure and data contracts
+
+   15              Build roadmap and acceptance gates
+
+   16              Risks, interpretation rules and final decision matrix
+
+   17              Implementation checklist and references
+
+  One-sentence protocol
+  Use the same completed BTC bars, cutoffs, target labels, train/validation/test timestamps, context length,
+  model code, training budget and seeds. The experimental treatment is the information carried by the
+  oscillation feature slots; no future-derived state may enter either model.
+
+ 01 Research question and hypotheses
+ Research question
+ The project tests the incremental predictive value of a rigorously constructed oscillation representation. It
+ does not test whether a larger Transformer can fit BTC history, and it does not presume that discovered
+ frequencies correspond to stable physical cycles or tradable edges.
+
+ Formal comparison
+
+  A: X_market(t-L+1 : t) -> f_theta -> Y_hat(t+H)
+  B: [X_market(t-L+1 : t), X_osc(t-L+1 : t)] -> f_theta -> Y_hat(t+H)
+
+ For each metric m, report the paired difference Δm = m(B) − m(A), with the sign interpreted according to
+ whether larger or smaller is better. Use the same evaluation timestamps so that the comparison is paired
+ rather than a comparison of unrelated test periods.
+
+ Hypotheses
+  • H0 (no incremental value): adding oscillation features does not produce stable out-of-sample
+    improvement beyond the direct market-state representation.
+  • H1 (incremental value): oscillation features improve pre-registered primary forecasting metrics across
+    multiple untouched walk-forward windows, and the improvement is not reproduced by shuffled,
+    phase-randomized or other appropriate null features.
+  • H2 (conditional value): benefits occur only in predefined regimes, horizons or scale families. Treat this
+    as a secondary, multiplicity-controlled claim, not a license to cherry-pick regimes after seeing test results.
+
+ Decision rule
+ Do not call Model B superior from a single split, a single metric, a high in-sample score, or a backtest without
+ realistic costs. The result should include paired uncertainty intervals, fold-by-fold stability,
+ multiple-comparison handling, and controls showing that the effect is not explained by leakage or generic
+ smoothness.
+
+  Core principle
+  A null result is useful. It means oscillation features have not demonstrated incremental predictive value under
+  this test protocol; it does not prove that every form of market oscillation is impossible.
+
+ 02 Experimental design: isolate the
+ representation
+   Element                  Model A                      Model B                      Control requirement
+
+   Raw source               Same BTC OHLCV feed          Same BTC OHLCV feed          Same venue/aggregation/version for paired runs
+
+   Direct market features   Identical                    Identical                    Feature definitions and lookback fixed before test
+
+   Oscillation-derived      Unavailable / masked         Causal qualified features    Must not be used in A, even indirectly
+   inputs
+
+   Targets and horizons     Identical                    Identical                    Labels generated once and shared
+
+   Transformer backbone     Same                         Same implementation/config   Same parameter budget and optimizer budget
+                            implementation/config
+
+   Data splits              Identical timestamps         Identical timestamps         Chronological walk-forward, purged labels
+
+   Hyperparameter           Same search budget           Same search budget           Validation only; no test-driven tuning
+   selection
+
+   Randomness               Paired seed schedule         Paired seed schedule         Run multiple paired seeds
+
+   Evaluation rows          Same timestamps              Same timestamps              Drop a row from both if either input is invalid
+
+ Primary, secondary and diagnostic experiments
+ 1. Primary A vs B: fixed architecture, direct-market inputs vs direct-market plus qualified oscillation
+     features.
+ 2. Model-size control: retain identical tensor shapes and parameter count by reserving oscillation slots in
+     both runs. For A those slots carry a fixed unavailable mask and neutral values; B gets causal measured
+     values and a validity mask. Document the exact null-slot semantics.
+ 3. Oscillation-only diagnostic: train a model with only oscillation inputs to measure their standalone
+     signal. It is secondary because it does not answer the incremental-value question.
+ 4. Null-feature controls: replace true oscillation features with training-fitted shuffled or surrogate features
+     that preserve selected nuisance properties but break the hypothesized timing relationship.
+
+ Fairness guardrails
+  • Select feature definitions and primary metrics before opening the final test period.
+  • If Model B requires fewer eligible rows due to detector warm-up or uncertainty, the primary paired
+    comparison uses the intersection of valid timestamps for A and B; additionally report operational
+    coverage separately.
+  • If Model A and B are trained on different amounts of data or with different tuning budgets, label that run
+    as a separate experiment, not the main A/B result.
+
+ 03 Data contracts, timestamps and causal
+ alignment
+ Canonical candle record
+
+  Candle = {
+  asset, venue, timeframe, open_time_utc, close_time_utc,
+  open, high, low, close, volume, quote_volume?, trade_count?,
+  source_id, ingest_time_utc, is_final, quality_flags
+  }
+
+ Store timestamps in UTC and distinguish market event time from when the data was actually available to
+ the system. The decision timestamp t is the latest time at which the strategy/model is allowed to know the
+ input state. A candle is eligible only after it has closed and passed the chosen availability rule.
+
+ Timeframes and as-of joins
+  • Candidate observation layers: 1m, 5m, 15m and 1h. They are observation resolutions, not assumed
+    oscillation periods.
+  • Aggregate larger bars from completed lower-timeframe bars using a single documented convention for
+    open/close boundaries and missing bars.
+  • At a 1m decision time, a 5m/15m/1h feature may use only the most recent fully completed bar available
+    then. Do not join to a higher-timeframe bar that has not closed.
+  • Attach each feature group to an explicit `known_at` or `available_at` timestamp. Assert `known_at <=
+    decision_time` for every feature value.
+  • Normalize using parameters fitted on the training period only, or use strictly trailing causal statistics
+    updated online. Never fit a scaler on the complete dataset.
+
+ Causal feature computation
+ For every derived feature, record: input columns, trailing lookback, warm-up length, update cadence,
+ availability timestamp, missing-value policy, version, and whether the calculation has any
+ two-sided/symmetric operation. Centered filters, full-sample decompositions, forward-filled future bars, and
+ pivot confirmations that require later prices are prohibited as of-time inputs.
+
+ Raw-data quality
+  • Validate monotonic time, duplicate candles, gaps, impossible OHLC bounds, zero/negative prices, volume
+    anomalies, and venue outages.
+  • Do not silently interpolate price through material gaps. Use a missingness mask or exclude affected
+    windows under a written rule.
+  • Version the raw dataset and checksum each immutable snapshot. Keep source corrections/audits
+    separate from model-generated states.
+
+  Cutoff invariant
+  For every sample with decision time t, all feature data must be reconstructable from records with availability
+  time <= t. This should be enforced in code and tested, not left as a prose convention.
+
+ 04 Model A: direct market-state representation
+ Model A represents observable price/volume behavior directly. It must not contain Pulse Clock phase,
+ detected oscillation periods, detector labels, Hilbert phase, oscillation amplitude, or any transformed field
+ whose primary source is the oscillation detection layer.
+
+   Feature group              Example fields (all causal)                                 Notes / exclusions
+
+   Return and direction       log_return_1, log_return_5, log_return_15; signed-return    Returns computed from completed closes; horizons must
+                              indicators                                                  not overlap the forecast target by accidental indexing.
+
+   Candle geometry            body / prior_close; (high-low) / prior_close; upper/lower   Use guarded denominators and quality masks. Avoid
+                              wick ratios; close location in range                        normalizing with future ATR.
+
+   Volume state               log1p(volume); trailing robust z-score; volume change;      Ranks and z-scores fitted or updated with past-only data.
+                              volume rank/percentile
+
+   Momentum/trend             trailing return sums; price-to-SMA distance; EMA spread;    Indicator settings fixed before test and use only historical
+                              trend slope                                                 bars.
+
+   Volatility/range           realized variance from past returns; rolling absolute       Volatility estimates must end at t; no centered windows.
+                              return; range/ATR ratio
+
+   Conventional oscillators   RSI; Bollinger position/width (optional)                    These are conventional technical indicators, not evidence
+                                                                                          that a natural market oscillation has been detected. Keep
+                                                                                          their presence symmetric in A and B.
+
+   Market context             time-of-day/weekday embeddings if justified;                Avoid future-available or survivorship-biased context.
+                              spread/funding/flow only if reliably available
+
+   Missingness/quality        gap_count; feature_validity; data_age                       Can be informative operationally; use consistent rules in
+                                                                                          both models.
+
+ Recommended first-pass baseline feature set
+ Start with a compact, reproducible set: multi-horizon log returns, normalized OHLC anatomy, trailing realized
+ volatility, robust volume changes, a few momentum/trend measures, and data-quality masks. Add technical
+ indicators only in a later declared feature-set version so they do not blur the question being tested.
+
+ Model A must not receive
+  • Natural-scale candidate periods discovered from the full dataset.
+  • 360-degree Pulse Clock phase or phase-region labels.
+  • Oscillation-state classifications such as emergence, expansion, deceleration or turning if they were
+    produced by the oscillation engine.
+  • A pivot state whose label is only confirmable after the decision timestamp.
+
+ 05 Model B: direct market state + oscillation
+ state
+ Model B contains every Model A feature plus a separately versioned oscillation feature group. The oscillation
+ branch exposes estimates and uncertainty/validity so the Transformer can learn when not to trust a weak
+ detector. Track each scale through UNSEEN → CANDIDATE → TESTING → QUALIFIED → TRUSTED, with
+ REJECTED, RETEST and RETIRED/STALE as explicit side states; reconstruct each status at a historical cutoff
+ using only evidence then available.
+
+ Candidate per-scale state vector
+   Feature                       Definition / interpretation                               Required guardrail
+
+   scale_period_estimate         Estimated characteristic period at cutoff t               Must be discovered using data available by t, or
+                                                                                           frozen using training-only discovery then tracked
+                                                                                           causally.
+
+   phase_sin, phase_cos          Circular phase encoded as sin(phi), cos(phi)              Avoid raw phase-angle discontinuity; phase must be
+                                                                                           causal and have uncertainty metadata.
+
+   phase_velocity                Change in unwrapped phase per time unit                   Use only causal difference/filter; units explicit.
+
+   instantaneous_frequency       Estimated local frequency (consistent with phase          Do not treat reciprocal period estimates as precise
+                                 derivative)                                               when the state is intermittent.
+
+   amplitude                     Scale-specific component strength in documented units     Normalize causally; retain unnormalized diagnostic
+                                                                                           output outside model when useful.
+
+   direction                     Sign of phase velocity or independent price-motion        Specify which definition is used; do not overload one
+                                 direction                                                 label to mean both.
+
+   phase_region                  Optional emergence / expansion / deceleration / turning   Operational thresholds fixed on training data; class is
+                                 phase class                                               not a future pivot label.
+
+   phase_uncertainty             Circular concentration / phase interval or calibrated     High uncertainty should propagate as uncertainty, not
+                                 confidence                                                be silently replaced with certainty.
+
+   period_uncertainty            Relative uncertainty in period estimate,                  No single universal uncertainty score unless
+                                 bounded/documented                                        calibration supports its interpretation.
+
+   detector_agreement            Agreement/disagreement across eligible methods            Method diversity is not independent evidence by
+                                                                                           itself; store component diagnostics.
+
+   support_count / persistence   Number of trailing windows/resolutions supporting a       Count evidence available at t only; not support
+                                 candidate                                                 discovered later.
+
+   state_age / update_age        Elapsed time since last trustworthy estimate and age of   Prevent stale values masquerading as fresh
+                                 source bar                                                measurements.
+
+   validity_mask                 Whether each feature is trustworthy and available at t    Distinct states: absent, warming-up, rejected,
+                                                                                           uncertain, trusted.
+
+ 360-degree hemispheric phase convention
+ If the Pulse Clock convention is used, keep its geometry stable: 0°–180° denotes the up-swing half-cycle and
+ 180°–360° the down-swing half-cycle. Within each hemisphere, the system may label emergence, primary
+ expansion and deceleration using pre-defined rules. The diagram convention is not evidence that the true
+ market cycle is symmetric in elapsed time.
+
+  • Measure up-duration and down-duration separately; keep `up_duration_estimate`,
+    `down_duration_estimate` and `asymmetry_ratio` empirical rather than hard-coding symmetry.
+  • Phase uncertainty should grow when no trustworthy reference/update arrives, and increase when local
+    frequency changes or detectors disagree.
+  • Direction of price movement and direction through phase space are different concepts; encode separate
+    fields.
+
+ 06 Oscillation qualification and detector
+ validation
+ Detection stack is an ensemble of measurements, not a voting oracle
+   Method family                   Useful role                                        Known limitation to test
+
+   Welch / multitaper              Candidate frequency or peak structure in a         Finite window, leakage, trends, red-noise peaks and multiple
+   spectrum                        trailing window                                    searching can mislead.
+
+   Autocorrelation / partial       Repeating lag structure and persistence            Broad autocorrelation from trends or volatility clustering can
+   autocorrelation                                                                    mimic periodicity.
+
+   Continuous wavelet              Time-localized scale energy and changing           Boundary effects, cone of influence, choice of wavelet and
+   transform                       period                                             non-causal use if implemented symmetrically.
+
+   Hilbert analytic signal /       Local phase, amplitude and instantaneous           Meaningful phase generally requires an isolated component;
+   bandpass                        frequency                                          broadband/noisy signals can produce unstable estimates.
+
+   EMD / ensemble EMD              Adaptive data-derived components                   Mode mixing, end effects, decomposition instability and future
+                                                                                      dependence must be controlled.
+
+   Synchrosqueezing /              Sharper time-frequency concentration               Can sharpen estimates but does not establish statistical
+   reassignment                                                                       significance or predictability.
+
+   Recurrence / state-space        Repeated trajectories or cycle-like returns        Sensitive to embedding, scaling, threshold and regime changes.
+   diagnostics
+
+   Cross-resolution                Check whether scale evidence survives              Resolutions are dependent views of the same market, not
+   comparison                      compatible resolutions                             independent replication.
+
+ Required synthetic benchmark lab
+ Before interpreting live BTC candidate periods, measure how well each method works on controlled signals
+ whose truth is known. Build separate generators and report detection rate, false-alarm rate, period error,
+ phase error, amplitude error, uncertainty coverage and time-to-detection.
+
+   Synthetic case                                  Purpose / required stress
+
+   Stationary sinusoid + white noise               Basic period and phase recovery; vary SNR and record length.
+
+   Sinusoid + colored/red noise                    Check false peaks caused by autocorrelated backgrounds.
+
+   Frequency drift / chirp                         Test tracking of changing period and phase.
+
+   Amplitude modulation / damping                  Test local amplitude and detectability through weak intervals.
+
+   Transient / intermittent oscillator             Test onset, disappearance and stale-state behavior.
+
+   Multiple close frequencies                      Test scale separation, beating and mode mixing.
+
+   Trend + jumps + volatility clustering with      Stress false discovery under realistic non-sinusoidal market-like behavior.
+   no periodic component
+
+   Irregular gaps / late data / boundary cutoffs   Test causal availability, warm-up and edge artifacts.
+
+ Candidate acceptance gates
+ 1. Signal-processing gate: the method recovers known synthetic scales with calibrated uncertainty under
+     pre-registered SNR/length cases and reports failure cleanly outside its validated domain.
+ 2. Null gate: candidate strength exceeds the chosen null distribution after accounting for scale search and
+     multiplicity. Null generators must preserve relevant nuisance structure, such as autocorrelation or
+     volatility clustering, where applicable.
+ 3. Temporal/robustness gate: the scale recurs or tracks causally across held-out windows and remains
+     reasonably stable across nearby window choices and compatible resolutions; full-sample peaks are
+     insufficient. Mark method-specific candidates explicitly. Passing detector gates permits A/B testing, not
+     a claim of predictive or trading value.
+
+ 07 Targets and sample construction
+ Decision time and target horizons
+ Define each sample by a decision time t, a feature window ending at t, and future labels formed only for
+ supervised training/evaluation. A practical first study can use 5-minute, 15-minute and 60-minute
+ future-return horizons from a 1-minute decision grid; adapt them to data quality and intended holding
+ period, then freeze them before final testing.
+
+  r(t, H) = ln(C[t+H] / C[t])
+  Direction(t, H) = sign(r(t, H)) with a pre-defined neutral band if used
+  RV_future(t, H) = sum_{j=1..H} r_{t+j}^2 (label only; never an input at t)
+
+ Recommended common prediction heads
+   Head                         Output                                               Primary scoring
+
+   Return distribution          Quantiles (e.g. q10, q50, q90) for each horizon      Pinball loss; coverage/calibration; CRPS if distribution is
+                                                                                     defined.
+
+   Direction                    Up / neutral / down probability per horizon          Log loss, Brier score, balanced accuracy and MCC.
+
+   Future realized volatility   Non-negative volatility or log-volatility estimate   MAE/RMSE in a documented scale; calibration by
+                                                                                     volatility bucket.
+
+   Optional point return        Conditional expected/median return                   MAE and robust Huber-style score; secondary if
+                                                                                     distribution head is primary.
+
+ Label integrity
+  • Create labels from raw completed future candles with an independently tested target builder; labels must
+    never flow back into feature generation.
+  • For every fold, purge samples whose future label interval overlaps the next split. Use an embargo at least
+    as long as the maximum target horizon; extend it where the data protocol creates additional overlap or
+    dependence concerns.
+  • Do not use future phase, eventual pivot labels, or ex-post “corrected” oscillation states as targets in the
+    primary experiment. Those can form separate research targets with their own causal label definitions, but
+    must not contaminate current inputs.
+  • Report exact number of samples, eligible coverage and excluded reasons for each fold and each model.
+
+ 08 Modern causal Transformer: implementation
+ specification
+ Input and tokenization
+ Use one token per decision-time step initially. Each token contains the direct market-state vector plus
+ reserved oscillation slots. A feature projector maps mixed continuous/categorical inputs to model width;
+ continuous features are robust-scaled from the training fold only, and missing values use explicit masks. KV
+ caching is a later inference optimization, not needed for the first offline benchmark; add it only after cached
+ and non-cached outputs pass numerical-equivalence tests.
+
+  x_t = MarketProjector(market_features_t)
+  + OscillationProjector(osc_features_t, osc_validity_t)
+  + Timeframe/age embeddings (if enabled)
+  + optional calendar embeddings
+  X = [x_{t-L+1}, ..., x_t]
+
+ To keep capacity controlled, implement the same input tensor shape and module dimensions for A and B. In
+ A, the oscillation input channels are marked unavailable and populated with the documented neutral
+ representation; in B, they contain causal values plus validity/uncertainty. Do not use a separately larger
+ Model B backbone in the primary test.
+
+ Pre-normalized decoder block
+
+  h = x + Dropout(GQA(RMSNorm(x), RoPE positions, causal_mask))
+  y = h + Dropout(SwiGLU(RMSNorm(h)))
+  repeat N blocks; final RMSNorm; shared prediction heads
+
+ Core equations
+ Grouped Query Attention (GQA). Project hidden states into many query heads and fewer key/value
+ heads. Each key/value head serves a group of query heads. Compute scaled dot-product attention with a
+ causal mask so a token cannot attend to later tokens:
+
+  Q = X W_Q; K = X W_K; V = X W_V
+  Attention(Q,K,V) = softmax((Q K^T / sqrt(d_head)) + M_causal) V
+
+ RoPE. Rotate paired coordinates of query and key vectors by position-dependent angles before attention.
+ This supplies relative-position structure while remaining causal. Pin down the exact frequency base, rotary
+ fraction, scaling policy and context-extension behavior in config; do not change them between A and B.
+
+ RMSNorm. Normalize each token vector by its root-mean-square scale, with a learned gain and numerical
+ epsilon:
+
+  RMSNorm(x) = g * x / sqrt(mean(x^2) + epsilon)
+
+ SwiGLU. A gated feed-forward layer combines a SiLU gate with a value projection before projection back to
+ model width:
+
+  SwiGLU(x) = W_out [ SiLU(x W_gate) elementwise_mul (x W_value) ]
+
+ Causal and forecast-safe behavior
+  • Use strict causal attention: alter tokens after position k and verify hidden states/logits at positions <= k
+    stay unchanged. The prediction at t may use tokens up to t only; any pooling must also be causal.
+  • Do not add bidirectional attention, centered temporal convolutions, future-aware normalizers or
+    training-only label channels to the inference path.
+
+ 09 Configurations, parameter matching and
+ model capacity
+ Recommended sequence of sizes
+   Tier                 d_model         Blocks       Query heads        KV heads       Context      Purpose
+
+   Smoke / tiny         128             4            4                  2              256          Test schema, masks, loss and
+                                                                                                    leakage at low cost.
+
+   Small primary        256             6            8                  4              512          Main initial comparison; modern
+                                                                                                    components, manageable
+                                                                                                    runtime.
+
+   Medium sensitivity   384 or 512      8            8 or 12            2 or 4         512-1024     Only after pipeline and
+                                                                                                    small-model protocol are stable.
+
+   Large / later        Select by       12+          Configurable       Configurable   1024+        Not a starting point; added
+                        hardware and                                                                capacity can mask representation
+                        dataset scale                                                               issues.
+
+ Treat these as starting configurations, not a claim that any size is optimal. Freeze a primary config before
+ the final test. Record exact parameter count, trainable parameter count, context length, tokenizer/feature
+ schema version, FLOPs estimate if available, memory and wall-clock training budget.
+
+ Parameter matching
+  • Preferred: use identical modules and tensor dimensions; reserve oscillation slots for both conditions. The
+    difference is observed values vs an unavailable-state input, not extra model width.
+  • Report exact total parameters and parameter count by module. If the input projector shape differs for any
+    reason, compensate or run a matched-capacity sensitivity analysis.
+  • Match training token/sample exposure, optimizer steps, early-stopping rule, learning-rate search budget
+    and number of random seeds.
+  • If B's input availability differs, report effective coverage and do not pretend that equal parameter counts
+    alone make the data comparison fair.
+
+ Config to version-control
+
+  model: {d_model, n_layers, n_query_heads, n_kv_heads, d_ff, dropout,
+  rope_base, rope_scaling, rmsnorm_eps, context_length, feature_schema_version}
+  training: {seed, optimizer, lr, weight_decay, warmup_steps, total_steps,
+  gradient_clip, batch_size, precision, early_stop_metric}
+  data: {snapshot_id, decision_time_grid, timeframe_rules, target_horizons,
+  train_start, validation_start, test_start, purge_embargo, scaler_id}
+
+ 10 Training procedure and reproducibility
+ Initial training recipe
+   Component                Starting recommendation                                What must be recorded
+
+   Optimizer                AdamW                                                  betas, epsilon, weight decay exclusions, library version
+
+   Learning rate            Tune on validation only; modest sweep around the       Peak LR, schedule, warmup, steps and selection rule
+                            small-model starting point
+
+   Schedule                 Warmup followed by cosine/linear decay; freeze         Warmup fraction/steps and total updates
+                            schedule within the comparison
+
+   Precision                BF16 where supported; FP32 for checks if needed        Hardware, backend, deterministic settings and numerical
+                                                                                   errors
+
+   Gradient stability       Gradient norm clipping                                 Threshold and fraction of clipped steps
+
+   Regularization           Dropout and weight decay fixed across A/B              Values, seeds and any data augmentation
+
+   Checkpoint selection     Validation metric pre-registered; save last and best   Checkpoint hashes and exact selected step
+                            checkpoints
+
+   Batching                 Fixed sample/time batching; no shuffled split across   Batch size, context length, overlap rules
+                            time
+
+   Seeds                    At least several paired random seeds; choose count     Full seed list; do not report only the best seed
+                            based on compute and variance
+
+ Loss design
+ Keep the same multi-task heads and loss weights in A and B. A possible objective is a weighted sum of
+ return-quantile pinball loss, directional cross-entropy, and future-volatility regression loss. Weights are fixed
+ or selected on training/validation only, not on test performance.
+
+  L_total = lambda_q * L_pinball + lambda_d * L_direction + lambda_v * L_volatility
+
+ Start with one primary target/head if debugging the complete pipeline is difficult; introduce multi-task heads
+ only when label quality and baseline tests are sound. Keep the target set identical in all primary comparison
+ runs.
+
+ Run identity and reproducibility
+  • Every run gets immutable `run_id`, data snapshot, code commit, config hash, feature schema version and
+    seed.
+  • Log train/validation losses, primary metrics, per-horizon metrics, input coverage, gradient norms, learning
+    rate, elapsed time, hardware and checkpoint hashes.
+  • Keep failed runs and reasons in the manifest. Do not silently delete a failure that affects the comparison.
+  • Test loading a checkpoint into a clean process and reproduce a fixed batch's outputs within declared
+    numerical tolerance.
+
+ 11 Walk-forward evaluation protocol
+ Split design
+ Use chronological, expanding or rolling walk-forward folds. The test segment at each fold is strictly later than
+ its training and validation segments. The exact calendar boundaries depend on data coverage and must be
+ set before model selection.
+
+  Fold k:
+  TRAIN: history ending before validation begins
+  VALIDATION: subsequent interval for selection only
+  PURGE / EMBARGO: remove overlapping target intervals at boundaries
+  TEST: next untouched interval
+  -> roll forward and repeat
+
+ Purging and leakage audit
+  • At a minimum, purge training samples whose target intervals overlap the validation/test interval; set
+    embargo at least to the maximum forecast horizon, and document any extra guard interval.
+  • All scalers, feature selections, target thresholds, oscillator candidate thresholds and model
+    hyperparameters must be fitted/selected on training/validation only.
+  • For Model B, natural-scale discovery must not use all-history or test-window information. Either use a
+    training-fold frozen scale set plus a causal online state tracker, or re-run causal discovery at each cutoff.
+  • Wavelet, Hilbert, EMD and filtering code must be audited for look-ahead, including edge padding and
+    boundary handling. If a method is non-causal, do not use its full-sample output as an as-of feature.
+  • Run automatic prefix invariance tests: when data after t is appended or changed, all feature values
+    available at times <= t must remain identical.
+
+ Evaluation windows and regimes
+ Report every fold separately before aggregating. For interpretation, predefine a small number of regime
+ slices using criteria computed causally from the past (for example volatility buckets). Regime analysis is
+ secondary and should use multiplicity control because testing many regimes increases false discoveries.
+
+ Coverage
+ Model B may mark many states uncertain or unavailable. Report: (a) accuracy on common eligible
+ timestamps, (b) coverage on all decision timestamps, and (c) a coverage-versus-performance curve. Never
+ hide poor availability by reporting only the easiest high-confidence cases.
+
+ 12 Statistical comparison and reporting
+ Primary predictive metrics
+   Task                        Primary metrics                                          Interpretation
+
+   Quantile / return           Pinball loss by quantile and horizon;                    Lower loss is better; interval coverage must be assessed
+   distribution                calibration/coverage                                     with interval width.
+
+   Directional probabilities   Log loss and Brier score; balanced accuracy/MCC          Probability quality is more informative than raw accuracy
+                               secondary                                                alone.
+
+   Future volatility           MAE or RMSE on a documented scale; calibration by        Volatility labels are heavy-tailed; inspect residuals and
+                               bucket                                                   regimes.
+
+   Point return (if primary)   MAE / Huber score; RMSE as secondary                     R-squared alone is not adequate for noisy near-zero
+                                                                                        returns.
+
+   Operational utility         Net return after fees/slippage, turnover, drawdown       Only a later-stage evaluation with a frozen rule and
+   (secondary)                 and risk-adjusted scores                                 realistic cost model.
+
+ Uncertainty and paired inference
+  • For each test timestamp, retain A and B predictions made with the same fold, horizon and target.
+    Calculate paired differences; do not treat paired model outputs as independent samples.
+  • Use a time-block bootstrap or other dependence-aware uncertainty method because adjacent forecast
+    errors and overlapping horizons are serially dependent. State block-length selection and sensitivity.
+  • Where suitable, use a forecast-comparison test such as Diebold-Mariano with dependence-aware variance
+    estimation. Do not rely on an i.i.d. t-test over highly overlapping rows.
+  • Correct for multiple comparisons across horizons, quantiles, regimes, feature ablations and model sizes
+    (e.g. pre-registered primary metric plus FDR/step-down adjustment for secondary families).
+  • Report confidence intervals, effect sizes and fold/seed stability, not only p-values. Consider the practical
+    magnitude, uncertainty and operational coverage.
+
+ Required result table
+   Metric / horizon            A mean ±                 B mean ±                 Paired Δ (B-A)                 Fold stability             Primary
+                               interval                 interval                                                                           ?
+
+   5m return quantile loss     report                   report                   report with CI                 all fold values            Yes / No
+
+   15m return quantile loss    report                   report                   report with CI                 all fold values            Yes / No
+
+   60m return quantile loss    report                   report                   report with CI                 all fold values            Yes / No
+
+   Direction log loss          report                   report                   report with CI                 all fold values            Secondar
+                                                                                                                                           y
+
+   Volatility loss             report                   report                   report with CI                 all fold values            Secondar
+                                                                                                                                           y
+
+   Coverage / eligibility      report                   report                   percentage-point Δ             by fold                    Required
+
+   After-cost utility          only after strategy      only after strategy      report with risk metrics       by fold/regime             Explorato
+                               freeze                   freeze                                                                             ry initially
+
+ 13 Ablations, null controls and failure analysis
+ Minimum experiment matrix
+   Run              Input condition                                                     Purpose
+
+   A0               Direct market state; oscillation slots unavailable                  Primary baseline.
+
+   B1               Direct market + qualified oscillation features                      Primary treatment.
+
+   B2               Direct market + phase only (sin/cos + validity)                     Tests whether phase carries incremental information.
+
+   B3               Direct market + period/frequency/amplitude/uncertainty only         Tests scalar dynamics without phase state.
+
+   B4               Direct market + one detector family at a time                       Identifies dependence on one method.
+
+   B5               Direct market + cross-method agreement / quality only               Checks whether confidence or data quality is doing
+                                                                                        most of the work.
+
+   N1               Direct market + appropriately shuffled oscillation slots            Checks whether arbitrary extra channels explain the
+                                                                                        gain.
+
+   N2               Direct market + phase-randomized/surrogate-derived oscillation      Tests whether claimed phase timing matters.
+                    features
+
+   M0               Simple forecast baselines: zero return, persistence/rolling mean,   Ensures the Transformer adds value over simpler
+                    linear/MLP                                                          methods.
+
+ Construct nulls carefully
+ There is no universally correct surrogate for a nonstationary financial time series. Choose several nulls
+ matched to the question. Examples include phase randomization (with the constraints of the chosen method
+ made explicit), block shuffling, fitted autoregressive/residual surrogates, and volatility-cluster-preserving
+ generators. State what each null preserves and destroys. Calibrate the detector’s false-discovery rate across
+ the whole period/scale search, not only for the winning peak.
+
+ Failure modes to diagnose
+  • Leakage: high results collapse after prefix invariance, as-of joins, purging or fold-local scale discovery are
+    enforced.
+  • Detector artifact: candidate period follows window length, changes drastically with modest settings,
+    appears only at boundaries, or is common under nulls.
+  • Nonstationarity: scale detected historically fails in later folds; frequency and phase become stale
+    without uncertainty increase.
+  • False confidence: model performs well only when the detector claims certainty, but coverage is too
+    small or calibration is poor.
+  • Capacity confound: results change when parameter count or training budget changes rather than when
+    feature values change.
+  • Metric mismatch: a directional score improves while calibrated return distributions worsen; report all
+    pre-registered primary metrics and avoid selecting only favorable measures.
+
+ 14 Repository structure and data contracts
+ btc-market-state-ab/
+ configs/ # common, A, B, walk-forward
+ data/ # manifests, raw contract, processed cache
+ src/
+ data/ # ingestion, candles, aggregation, as-of join, QC
+ features/ # direct market features, scaling, schema
+ oscillations/ # detection, causal tracker, uncertainty, nulls
+ datasets/ # samples, targets, splitters, leakage audit
+ models/ # projector, RoPE, RMSNorm, GQA, SwiGLU, Transformer
+ training/ # trainer, losses, checkpoints, reproducibility
+ evaluation/ # metrics, paired tests, block bootstrap, reports
+ tests/ # timestamps, prefix invariance, causal mask, labels,
+ # synthetic detector, A/B schema and reproducibility
+ experiments/ # manifests and reports
+ scripts/ # build data, train A/B, walk-forward, detector lab
+ README.md
+
+ Required sample contract
+
+  Sample = {
+  sample_id, decision_time, fold_id, raw_snapshot_id,
+  X_market[L, F_market], X_osc[L, F_osc], osc_validity[L, F_mask],
+  target_return[H], target_direction[H], target_volatility[H],
+  feature_schema_version, oscillator_engine_version, scaler_id,
+  max_feature_known_at, label_start, label_end, quality_flags
+  }
+
+ For Model A, the same schema is retained but oscillation values are replaced with the defined unavailable
+ representation and their mask is zero. Model B receives the measured vector and a per-field validity mask.
+ Separate dataset builders can exist internally, but their decisions, row indices and target tensors must be
+ compared and audited before training.
+
+ Core automated tests
+  • Feature prefix-invariance: append or mutate data after cutoff t; all features <= t remain unchanged.
+  • Future-attention test: perturb input tokens after position k; logits for positions <= k remain unchanged.
+  • Target indexing test: verify all future labels begin strictly after the decision timestamp under the chosen
+    bar convention.
+  • Schema parity: A/B sample IDs, target rows, direct features and fold assignments match exactly on
+    primary common rows.
+  • Synthetic detector tests: known period, drift, amplitude changes, colored noise, no-cycle null and edge
+    cases produce expected metrics.
+  • Reproducibility test: fixed config/seed/checkpoint yields the same predictions within documented
+    precision tolerance.
+
+ 15 Build roadmap and acceptance gates
+   Milestone                 Work                                                                   Acceptance gate
+
+   M0 - Experiment           Freeze question, hypotheses, primary metrics, target horizons,         No code path can emit unversioned features;
+   contracts                 decision-time convention, data definitions and config schema.          contracts reviewed.
+
+   M1 - Raw data and QC      Build immutable candle snapshots, UTC timestamps, final-bar            Known-time audit passes on sampled windows;
+                             policy, gap/duplicate checks and as-of joins.                          quality report reproducible.
+
+   M2 - Direct market        Implement compact Model A feature set and training-fold                Feature parity, causal lookbacks and
+   features                  scalers.                                                               prefix-invariance tests pass.
+
+   M3 - Common               Build decision-time samples, future labels, fold splits and            Target-indexing tests pass; no label overlap across
+   dataset/targets           purge/embargo.                                                         splits.
+
+   M4 - Simple baselines     Train zero-return/rolling/linear/MLP baselines before                  Baseline metrics and walk-forward report
+                             Transformer.                                                           reproducible.
+
+   M5 - Modern               Implement common input slots, RoPE, RMSNorm, GQA, SwiGLU,              Tiny model overfits tiny training subset, then
+   Transformer smoke test    causal mask and heads.                                                 general test suite passes.
+
+   M6 - Model A              Train Model A with fixed schedule, paired seeds and validation         All runs versioned; validation/test never mixed.
+   benchmark                 selection.
+
+   M7 - Synthetic            Benchmark period/phase/amplitude detection and uncertainty             Detector performance and failure regions
+   oscillation lab           over controlled signals.                                               quantified.
+
+   M8 - Causal oscillation   Implement trailing detector, scale candidate lifecycle, masks,         Prefix-invariance and delayed-data tests pass.
+   state                     known-at timestamps and uncertainty.
+
+   M9 - Null and             Run null generators, scale-search multiplicity control,                Only qualified candidates feed primary Model B;
+   qualification gate        persistence and resolution audits.                                     rejected candidates stay documented.
+
+   M10 - Model B             Train same Transformer with the oscillation slot values enabled.       Same common sample rows/config/step budget;
+   benchmark                                                                                        coverage reported.
+
+   M11 - Paired analysis     Compute paired per-timestamp differences, block-bootstrap              Primary comparisons and multiplicity plan
+                             intervals, fold/seed and regime reports.                               completed without test-driven retuning.
+
+   M12 - Ablations &         Run phase-only, period-only, detector-family and surrogate             Any claimed benefit is robust and clearly scoped.
+   replication               controls; repeat across selected folds/seeds.
+
+   M13 - Independent         Review feature lineage, data timestamps, scale discovery,              No unresolved critical leakage or
+   audit                     metrics and run manifests.                                             experiment-integrity issue.
+
+   M14 - Decision and        Apply pre-registered decision rule; freeze winning                     Decision record includes effect size, CI, stability,
+   freeze                    representation or report inconclusive.                                 coverage, limitations.
+
+   M15 - Optional            Only if predictive results justify it, freeze execution rule, costs,   No trading claim based only on statistical score;
+   economic test             latency and risk controls; perform realistic walk-forward              strategy result is separate.
+                             simulation.
+
+ 16 Risks, interpretation rules and final decision
+ matrix
+ What counts as success
+  • The pipeline reconstructs every input as-of its decision timestamp and passes automated leakage tests.
+  • The oscillation detector’s behavior is characterized on known synthetic cases, realistic nulls and held-out
+    BTC windows; uncertainty and coverage are reported.
+  • Model B beats Model A on the pre-registered primary metrics by a practically meaningful amount, with
+    dependence-aware intervals and reasonably consistent folds/seeds.
+  • The observed improvement is not reproduced by surrogate or shuffled controls and is not due to more
+    parameters, extra training, different rows, or favorable test-driven model selection.
+  • Results state scope honestly: which horizons, folds, market regimes and feature versions showed benefit,
+    and where they did not.
+
+ Decision matrix
+   Outcome                              Evidence                                                     Action
+
+   B robustly improves primary          Paired improvement with uncertainty interval excluding       Retain qualified oscillation features; perform
+   scores; controls fail to reproduce   negligible benefit; fold stability; null controls negative   replication and later economic evaluation.
+   effect
+
+   B has small / uncertain average      Effect interval includes negligible or harmful change;       Label inconclusive; increase independent data /
+   benefit                              inconsistent folds                                           improve detector only under a new registered
+                                                                                                     version.
+
+   B improves only after test-driven    Chosen horizon/regime/feature was selected after             Treat as exploratory; register the claim and
+   selection                            inspecting test results                                      validate on a fresh untouched period.
+
+   Surrogate controls improve           Feature timing is likely not the causal source of benefit;   Do not claim oscillation-specific value; redesign or
+   similarly                            extra structure/smoothness may explain it                    reject the representation.
+
+   Oscillation detector fails           False discoveries, boundary effects, unstable                Do not pass those features to the primary Model
+   synthetic/null/causality gates       phase/frequency or future leakage                            B; repair/retest the detector.
+
+   A and B both fail simple             Task/labels/features/model may not carry stable              Report negative result; inspect data and task
+   baselines                            predictive signal at the selected horizons                   before scaling architecture.
+
+ Risks that cannot be eliminated by architecture
+ BTC is nonstationary, heavy-tailed, regime-changing and affected by venue, liquidity, macro events and
+ market microstructure. Frequencies can drift, disappear or be artifacts of finite samples and multiple
+ searching. Transformers cannot correct biased labels, non-causal preprocessing, weak data lineage or
+ invalid null assumptions. A successful forecasting metric does not automatically imply an executable
+ profitable strategy.
+
+  Interpretation standard
+  Use “candidate oscillation” until validation passes. Use “qualified oscillation state” only for features with a
+  documented acceptance record. Use “incremental predictive value” only for a robust A/B result. Reserve
+  “tradable edge” for a separate after-cost, operationally realistic evaluation.
+
+ 17 Implementation checklist and references
+ Before the first meaningful training run
+ ☐ Raw candle schema and UTC bar-close semantics frozen.
+ ☐ Direct market feature set frozen and free of oscillator-engine outputs.
+ ☐ Common A/B input tensor shapes and parameter count verified.
+ ☐ Target horizons, labels and purge/embargo code unit-tested.
+ ☐ Fold-local normalization and training-only feature/scale discovery enforced.
+ ☐ Prefix-invariance and future-attention tests pass.
+ ☐ Synthetic oscillation benchmark includes non-oscillatory colored-noise cases.
+ ☐ Null family and multiplicity plan documented before real BTC candidate selection.
+ ☐ Primary metric, paired inference and block-bootstrap scheme pre-registered.
+ ☐ Run manifests save data snapshot, code commit, config hash, schema version, seed and checkpoint hash.
+ ☐ Results include coverage, fold values, uncertainty and negative outcomes—not only a best score.
+
+ Selected methodological references
+ [1] Welch, P. D. (1967). “The use of fast Fourier transform for the estimation of power spectra: A method based on time averaging
+     over short, modified periodograms.” IEEE Transactions on Audio and Electroacoustics, 15(2), 70-73.
+ [2] Thomson, D. J. (1982). “Spectrum estimation and harmonic analysis.” Proceedings of the IEEE, 70(9), 1055-1096.
+ [3] Torrence, C. and Compo, G. P. (1998). “A Practical Guide to Wavelet Analysis.” Bulletin of the American Meteorological Society,
+     79(1), 61-78.
+ [4] Huang, N. E. et al. (1998). “The empirical mode decomposition and the Hilbert spectrum for nonlinear and non-stationary time
+     series analysis.” Proceedings of the Royal Society A, 454, 903-995.
+ [5] Daubechies, I., Lu, J. and Wu, H.-T. (2011). “Synchrosqueezed wavelet transforms: An empirical mode decomposition-like tool.”
+     Applied and Computational Harmonic Analysis, 30(2), 243-261.
+ [6] Theiler, J. et al. (1992). “Testing for nonlinearity in time series: The method of surrogate data.” Physica D: Nonlinear
+     Phenomena, 58(1-4), 77-94.
+ [7] Benjamini, Y. and Hochberg, Y. (1995). “Controlling the false discovery rate: A practical and powerful approach to multiple
+     testing.” Journal of the Royal Statistical Society: Series B, 57(1), 289-300.
+ [8] Diebold, F. X. and Mariano, R. S. (1995). “Comparing predictive accuracy.” Journal of Business & Economic Statistics, 13(3),
+     253-263.
+ [9] Vaswani, A. et al. (2017). “Attention Is All You Need.” Advances in Neural Information Processing Systems.
+ [10] Su, J. et al. (2021). “RoFormer: Enhanced Transformer with Rotary Position Embedding.” arXiv:2104.09864.
+ [11] Zhang, B. and Sennrich, R. (2019). “Root Mean Square Layer Normalization.” Advances in Neural Information Processing
+    Systems.
+ [12] Shazeer, N. (2020). “GLU Variants Improve Transformer.” arXiv:2002.05202.
+ [13] Ainslie, J. et al. (2023). “GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints.”
+    arXiv:2305.13245.
+
+  Final research rule
+  First prove that the data pipeline is causal. Then prove that the oscillation detector behaves correctly on
+  known signals and appropriate nulls. Only then test whether those features add incremental predictive value
+  to the same modern Transformer. Each stage is a separate gate.

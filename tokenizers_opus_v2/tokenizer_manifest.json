@@ -1,0 +1,8 @@
+{
+  "dataset": "ShinnosukeU/opus-en-fr-small",
+  "src_lang": "en",
+  "tgt_lang": "fr",
+  "vocab_size": 16000,
+  "max_seq_len": 128,
+  "training_data_sha256": "31aaa0f34db0449b1563e092def72958aa371d477b1fbc22e0ee5bdab7e09e6e"
+}
