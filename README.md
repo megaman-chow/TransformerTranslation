@@ -1,75 +1,97 @@
-# English-to-French Transformer from Scratch
+# TransformerTranslation
 
-A PyTorch encoder–decoder Transformer trained on the configured OPUS English–French dataset.
+A from-scratch English→French Transformer machine translation system, trained
+on a single consumer GPU (RTX 4060 Laptop, 8 GB VRAM). No pretrained weights —
+model, tokenizers, and pipeline are all trained in this repo.
 
-## Setup
+**Current status:** the `_xl` model (full OPUS-100, ~1M pairs, 32K vocab,
+~77M params) is training now. The previous `_big` run scores **BLEU 25.91 /
+chrF 51.80** on the held-out OPUS-100 test set.
+
+## Results
+
+| Run | Data | Vocab | Params | Val BLEU | Test BLEU | Test chrF |
+| --- | --- | --- | --- | --- | --- | --- |
+| `_improved` (v3) | 100K pairs | 16K | 28.9M | 17.89 | 18.32 | 43.15 |
+| `_big` | 500K pairs | 16K | 60.5M | 25.52 | **25.91** | **51.80** |
+| `_xl` | ~1M pairs (full) | 32K | 76.9M | *training* | — | — |
+
+Test scores are single-shot evaluations on all 2,000 official OPUS-100 test
+pairs and are never used for checkpoint selection.
+
+## Quickstart
 
 ```powershell
-cd C:\Users\ojoch\CascadeProjects\transformer-translation
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ```
 
-## Quick smoke test
-
-To verify everything works quickly, edit `config.py` and lower:
-
-```python
-MAX_TRAIN_SAMPLES = 5_000
-MAX_VAL_SAMPLES = 500
-NUM_EPOCHS = 2
-```
-
-Training reserves a reproducible validation subset from the training split and
-keeps the dataset test split out of checkpoint selection. The tokenizer is fit
-only on the training subset; cached tokenizers are rebuilt when their manifest
-does not match the selected training data and model settings.
-
-## Train
+Translate a sentence (beam search, width 4):
 
 ```powershell
-python train.py
+.\venv\Scripts\python.exe translate_big.py --sentence "I would like a coffee, please"
+# EN: I would like a coffee, please
+# FR: J'aimerais un café, s'il te plaît.
 ```
 
-The first run downloads the configured OPUS English–French dataset and trains
-two BPE tokenizers, then trains the model. Batches are padded dynamically to
-their longest sequence to reduce wasted computation. The revised run uses
-`tokenizers_opus_v2/` and `checkpoints_opus_v2/`, preserving earlier artifacts.
+Use `--beam 1` for greedy decoding, `--alpha` to tune the length penalty.
+`translate_xl.py` and `translate_improved.py` target the other checkpoints.
 
-## Translate a sentence
+## Training
+
+Each model variant is a self-contained trio: `config_*.py` → `train_*.py` →
+`translate_*.py` / `evaluate_*.py`, with artifacts in matching
+`checkpoints_*/` and `tokenizers_*/` directories.
 
 ```powershell
-python translate.py --sentence "Hello, how are you?"
+# Resume or start the current run (xl)
+.\venv\Scripts\python.exe train_xl.py
+
+# Or via the auto-resume launcher (file-locked, logs to logs/)
+.\resume_translation_training.ps1
 ```
 
-## Hardware expectations
+Training checkpoints every epoch (`latest.pt` for resume, `best.pt` by
+validation loss) and supports early stopping. Telegram notifications are
+optional — set `TELEGRAM_BOT_TOKEN` and `CHAT_ID` in `.env`.
 
-- This config targets a single consumer NVIDIA GPU. If you run out of VRAM, lower `BATCH_SIZE` or `D_MODEL` in `config.py`.
-- Larger runs require significant compute. For learning, start with the smoke-test settings above.
+## Model
+
+Pre-norm encoder–decoder Transformer with scaled dot-product attention,
+trained from random initialization:
+
+- Tied target embedding / output weights
+- Byte-level BPE tokenizers trained per-run from the training corpus
+- BF16 autocast, AdamW, linear warmup, label smoothing, gradient clipping
+- Dynamic padding per batch; resumable RNG state in checkpoints
+
+Architecture progression: 256d/3+3 layers → 384d/4+4 → **512d/6+6** (`_xl`).
 
 ## Project layout
 
-Each model variant has its own `config_*.py`, `train_*.py`, `translate_*.py`,
-`checkpoints_*/`, and `tokenizers_*/` directory. The naming suffix identifies
-the variant:
+```
+config_*.py / train_*.py / translate_*.py / evaluate_*.py   per-variant pipeline
+src/model_scratch.py        Transformer implementation (pre-norm, SDPA, beam search)
+src/dataset_improved.py     OPUS-100 dataset + tokenizer management
+src/telegram_notifier.py    optional training notifications
+src/datasets/               market-state dataset (BTC model, upcoming)
+docs/                       research blueprints and model guides
+archive/                    legacy experiment code (see archive/README.md)
+logs/                       training logs (gitignored)
+checkpoints_*/, tokenizers_*/   per-run artifacts (checkpoints gitignored)
+```
 
-| Suffix | Script | Checkpoints |
-| --- | --- | --- |
-| (none) | `train.py` / `translate.py` | `checkpoints_opus_v2/` |
-| `_fast` | `train_fast.py` / `translate_fast.py` | `checkpoints_fast/` |
-| `_gpt` | `train_gpt.py` / `generate_gpt.py` | `checkpoints_gpt_v2/` |
-| `_model_a` | `train_model_a.py` | `checkpoints_model_a/` |
-| `_improved` | `train_improved.py` / `translate_improved.py` / `evaluate_opus100_test.py` | `checkpoints_opus100_scratch_v3/` |
-| `_big` | `train_big.py` / `translate_big.py` / `evaluate_big.py` | `checkpoints_big/` |
-| `_xl` | `train_xl.py` / `translate_xl.py` / `evaluate_xl.py` | `checkpoints_xl/` |
+## Roadmap
 
-Supporting files:
+1. **Translator** — `_xl` run in progress; iterate on data/architecture until
+   quality is good enough for real use.
+2. **BTC / market-state model** — decoder-only Transformer for market regime
+   classification and forecasting, building on `src/datasets/` and the
+   blueprints in `docs/`. Starts only after the translator is solid.
 
-- `docs/` — research blueprints, model guides, and design notes
-- `logs/` — training logs (`train_manager.py` writes `logs/training.log`;
-  `resume_translation_training.py` writes `logs/training_improved.log`)
-- `train.bat` / `train_manager.py` — session manager for the GPT run
-- `resume_translation_training.ps1` / `.py` — auto-resume launcher for the
-  OPUS-100 improved run
-- `TRAINING_MANAGER.md`, `TELEGRAM_NOTIFICATIONS.md` — ops documentation
+See `TRAINING_MANAGER.md` for ops details and `docs/` for design notes.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
