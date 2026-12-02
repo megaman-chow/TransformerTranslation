@@ -17,6 +17,10 @@ project_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(project_root))
 
 from src.features.market_state import MarketStateFeatures
+from src.features.oscillation_state import (
+    OscillationStateFeatures,
+    get_oscillation_columns,
+)
 
 
 class MarketStateDataset(Dataset):
@@ -39,6 +43,8 @@ class MarketStateDataset(Dataset):
         val_end: Optional[int] = None,
         purge_embargo: int = 60,
         dataframe: Optional[pd.DataFrame] = None,
+        oscillation_mode: str = "none",
+        osc_scales=(15, 30, 60, 120, 240),
     ):
         """
         Args:
@@ -53,7 +59,16 @@ class MarketStateDataset(Dataset):
             purge_embargo: Embargo period in minutes to prevent leakage
             dataframe: Optional precomputed feature/target DataFrame; skips
                 the load + feature-engine pass (use to share work across splits)
+            oscillation_mode: 'none' reserves neutral zero slots for the
+                oscillation features (Model A); 'real' reads computed
+                osc_* columns from the data (Model B)
+            osc_scales: Candidate periods in 1-minute rows for the
+                oscillation feature slots
         """
+        if oscillation_mode not in ("none", "real"):
+            raise ValueError("oscillation_mode must be 'none' or 'real'")
+        self.oscillation_mode = oscillation_mode
+        self.osc_scales = tuple(osc_scales)
         self.db_path = db_path
         self.lookback = lookback
         self.target_horizons = target_horizons
@@ -71,6 +86,12 @@ class MarketStateDataset(Dataset):
 
             # Compute features
             self.df = self.feature_engine.compute_all_features(self.df)
+
+            # Oscillation features (Model B input group)
+            if self.oscillation_mode == "real":
+                self.df = OscillationStateFeatures(
+                    scales=self.osc_scales
+                ).compute(self.df)
 
             # Generate targets
             self.df = self._generate_targets()
@@ -187,10 +208,35 @@ class MarketStateDataset(Dataset):
     def _materialize(self):
         """Convert the pandas frame into arrays used by __getitem__."""
         self.df = self.df.reset_index(drop=True)
-        feature_cols = self.feature_engine.get_feature_columns()
+        market_cols = self.feature_engine.get_feature_columns()
+        osc_cols = (
+            get_oscillation_columns(self.osc_scales) if self.osc_scales else []
+        )
+        self.feature_cols = market_cols + osc_cols
 
-        self.feature_cols = feature_cols
-        self.feature_matrix = self.df[feature_cols].to_numpy(dtype=np.float32)
+        # Model A ('none') gets documented neutral zeros in the reserved
+        # oscillation slots so A and B share identical input width.
+        if self.oscillation_mode == "real":
+            missing = [c for c in osc_cols if c not in self.df.columns]
+            if missing:
+                raise ValueError(
+                    f"oscillation_mode='real' but columns missing from frame: "
+                    f"{missing[:3]}... (compute them via "
+                    f"load_processed_frame(include_oscillation=True))"
+                )
+            feature_frame = self.df[self.feature_cols]
+        else:
+            market_frame = self.df[market_cols]
+            if osc_cols:
+                zeros = pd.DataFrame(
+                    np.zeros((len(self.df), len(osc_cols)), dtype=np.float64),
+                    columns=osc_cols,
+                )
+                feature_frame = pd.concat([market_frame, zeros], axis=1)
+            else:
+                feature_frame = market_frame
+
+        self.feature_matrix = feature_frame.to_numpy(dtype=np.float32)
         self.timestamps = self.df['timestamp'].to_numpy(dtype=np.int64)
 
         self.target_return = np.stack(
@@ -204,6 +250,10 @@ class MarketStateDataset(Dataset):
              for H in self.target_horizons], axis=1)
 
         self.valid_indices = self._get_valid_indices()
+        # Feature normalization is fitted on the train split by the trainer
+        # (scaler_id discipline: train-fold statistics only).
+        self.feature_mean = None
+        self.feature_std = None
         print(f"Dataset split '{self._split}': {len(self.valid_indices)} samples")
 
     def _get_valid_indices(self) -> np.ndarray:
@@ -251,9 +301,12 @@ class MarketStateDataset(Dataset):
         row_idx = int(self.valid_indices[idx])
         start_idx = row_idx - self.lookback + 1
 
+        features = self.feature_matrix[start_idx:row_idx + 1]
+        if self.feature_mean is not None:
+            features = (features - self.feature_mean) / self.feature_std
+
         return {
-            'features': torch.from_numpy(
-                self.feature_matrix[start_idx:row_idx + 1].copy()),
+            'features': torch.from_numpy(features.copy()),
             'target_return': torch.from_numpy(
                 self.target_return[row_idx].copy()),
             'target_direction': torch.from_numpy(
@@ -268,6 +321,8 @@ def load_processed_frame(
     db_path: str,
     lookback: int = 512,
     target_horizons: List[int] = [5, 15, 60],
+    include_oscillation: bool = False,
+    osc_scales=(15, 30, 60, 120, 240),
 ) -> Tuple[pd.DataFrame, MarketStateFeatures]:
     """
     Load OHLCV data and compute all features + targets once, returning the
@@ -277,6 +332,8 @@ def load_processed_frame(
     df = feature_engine.load_data(db_path)
     print(f"Loaded {len(df)} rows from database")
     df = feature_engine.compute_all_features(df)
+    if include_oscillation:
+        df = OscillationStateFeatures(scales=osc_scales).compute(df)
 
     tmp = MarketStateDataset.__new__(MarketStateDataset)
     tmp.df = df

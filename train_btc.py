@@ -42,6 +42,8 @@ def build_datasets():
         config.DB_PATH,
         lookback=config.LOOKBACK,
         target_horizons=config.TARGET_HORIZONS,
+        include_oscillation=(config.OSCILLATION_MODE == "real"),
+        osc_scales=config.OSC_SCALES,
     )
     timestamps = df["timestamp"].to_numpy()
     n = len(timestamps)
@@ -55,12 +57,25 @@ def build_datasets():
         target_horizons=config.TARGET_HORIZONS,
         purge_embargo=config.PURGE_EMBARGO,
         dataframe=df,
+        oscillation_mode=config.OSCILLATION_MODE,
+        osc_scales=config.OSC_SCALES,
     )
     train = MarketStateDataset(split="train", train_end=train_end, **kwargs)
     val = MarketStateDataset(
         split="validation", train_end=train_end, val_end=val_end, **kwargs
     )
     test = MarketStateDataset(split="test", val_end=val_end, **kwargs)
+
+    # Robust-ish z-score scaler fitted on the TRAIN split only (blueprint:
+    # scalers must never be fit on validation/test or the full dataset).
+    train_rows = train.feature_matrix[train.valid_indices]
+    mean = train_rows.mean(axis=0)
+    std = train_rows.std(axis=0)
+    std[std < 1e-8] = 1.0
+    for ds in (train, val, test):
+        ds.feature_mean = mean.astype(np.float32)
+        ds.feature_std = std.astype(np.float32)
+
     return train, val, test
 
 
@@ -271,7 +286,11 @@ def main():
                         "n_horizons": len(config.TARGET_HORIZONS),
                         "lookback": config.LOOKBACK,
                         "target_horizons": config.TARGET_HORIZONS,
+                        "oscillation_mode": config.OSCILLATION_MODE,
+                        "osc_scales": list(config.OSC_SCALES),
                     },
+                    "feature_mean": train_dataset.feature_mean,
+                    "feature_std": train_dataset.feature_std,
                 },
                 best_path,
             )
@@ -298,7 +317,11 @@ def main():
                     "n_horizons": len(config.TARGET_HORIZONS),
                     "lookback": config.LOOKBACK,
                     "target_horizons": config.TARGET_HORIZONS,
+                    "oscillation_mode": config.OSCILLATION_MODE,
+                    "osc_scales": list(config.OSC_SCALES),
                 },
+                "feature_mean": train_dataset.feature_mean,
+                "feature_std": train_dataset.feature_std,
                 "train_loader_generator_state": generator.get_state(),
                 "torch_rng_state": torch.get_rng_state(),
                 "cuda_rng_state_all": (

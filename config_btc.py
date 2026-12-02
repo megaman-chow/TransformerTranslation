@@ -11,6 +11,13 @@ TARGET_HORIZONS = [5, 15, 60]  # minutes ahead
 N_FEATURES = 31
 PURGE_EMBARGO = 60             # rows (= minutes) trimmed at split boundaries
 
+# Oscillation feature slots (A/B blueprint section 02/09).
+# 'none' reserves neutral zero slots (Model A / A0 baseline);
+# 'real' feeds causal oscillation estimates (Model B / B1).
+OSCILLATION_MODE = "none"
+OSC_SCALES = (15, 30, 60, 120, 240)
+OSC_SNR_THRESHOLD = 2.5
+
 # Chronological split fractions (train / val / test)
 TRAIN_FRAC = 0.70
 VAL_FRAC = 0.15                # test gets the remainder
