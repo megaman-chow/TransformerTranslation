@@ -185,9 +185,20 @@ def main():
 
     # --- Trivial baselines (M0) -------------------------------------
     print("\n== Baselines (test set) ==")
+    lr_idx = ds_a.feature_cols.index("log_return_1")
+    last_ret = ds_a.feature_matrix[ds_a.valid_indices, lr_idx]
     for k, hz in enumerate(config_a.TARGET_HORIZONS):
         y = y_ret[:, k] * config_a.RETURN_SCALE
-        print(f"  h={hz}m zero-return MSE {np.mean(y**2):,.1f} bp^2")
+        zero_mse = np.mean(y ** 2)
+        # Persistence: next H minutes ~= H x last 1m log return.
+        pers = hz * last_ret * config_a.RETURN_SCALE
+        pers_mse = np.mean((pers - y) ** 2)
+        thr = 1e-4
+        pred_cls = np.where(pers / config_a.RETURN_SCALE > thr, 2,
+                    np.where(pers / config_a.RETURN_SCALE < -thr, 0, 1))
+        pers_acc = np.mean(pred_cls == y_dir[:, k])
+        print(f"  h={hz}m  zero MSE {zero_mse:,.1f} bp^2 | "
+              f"persistence MSE {pers_mse:,.1f} bp^2, dir acc {pers_acc:.3f}")
 
     # --- Per-horizon metrics + paired bootstrap ----------------------
     print("\n== Paired comparison (B - A; negative = B better for losses) ==")

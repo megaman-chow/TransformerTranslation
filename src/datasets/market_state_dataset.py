@@ -62,6 +62,7 @@ class MarketStateDataset(Dataset):
         split: str = 'train',
         train_end: Optional[int] = None,
         val_end: Optional[int] = None,
+        test_end: Optional[int] = None,
         purge_embargo: int = 60,
         dataframe: Optional[pd.DataFrame] = None,
         oscillation_mode: str = "none",
@@ -126,7 +127,8 @@ class MarketStateDataset(Dataset):
 
         # Apply split and purging (only if not using explicit time range)
         if start_time is None and end_time is None:
-            self.df = self._apply_split(split, train_end, val_end)
+            self.df = self._apply_split(
+                split, train_end, val_end, test_end)
         else:
             # When using explicit time range, just use all data for the specified split
             print(f"Using explicit time range, skipping split logic")
@@ -175,6 +177,7 @@ class MarketStateDataset(Dataset):
         split: str,
         train_end: Optional[int],
         val_end: Optional[int],
+        test_end: Optional[int] = None,
     ) -> pd.DataFrame:
         """
         Apply walk-forward split with purging/embargo.
@@ -203,6 +206,8 @@ class MarketStateDataset(Dataset):
                 # Use last 20% for test if not specified
                 val_end = self.df['timestamp'].iloc[int(len(self.df) * 0.8)]
             mask = self.df['timestamp'] > val_end
+            if test_end is not None:
+                mask &= self.df['timestamp'] <= test_end
 
         else:
             raise ValueError(f"Unknown split: {split}")
@@ -415,6 +420,10 @@ def create_walk_forward_splits(
 ) -> List[Tuple[MarketStateDataset, MarketStateDataset, MarketStateDataset]]:
     """
     Create walk-forward train/validation/test splits.
+
+    NOTE: superseded by experiments/walk_forward_btc.py, which shares one
+    processed frame across folds and supports test_end bounds, oscillation
+    modes and per-fold scalers. Kept for reference.
 
     Args:
         db_path: Path to btc_unified.db

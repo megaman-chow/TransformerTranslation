@@ -102,7 +102,8 @@ checkpoints_*/, tokenizers_*/   per-run artifacts (checkpoints gitignored)
    - Detector qualification lives in `experiments/`: synthetic recovery
      benchmark (`oscillation_benchmark.py`), null-gate + prefix-invariance
      leakage tests (`oscillation_gates.py`), and the paired walk-forward
-     comparison with block-bootstrap CIs (`eval_btc_ab.py`).
+     comparison with block-bootstrap CIs (`eval_btc_ab.py`), and
+     expanding-window fold training (`walk_forward_btc.py`).
    Both use 1m BTC OHLCV from `btc_unified.db`, chronological splits with
    embargo, and multi-task heads for 5/15/60-minute returns, direction, and
    volatility.
