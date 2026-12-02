@@ -43,9 +43,22 @@ protection. The scheduled task, when Defender permits the installer and the user
 registers it, calls this launcher at sign-in. Training continues only while the
 machine is on; sign-in after a restart resumes from the latest completed epoch.
 
-For translation, use `translate_improved.py`; `translate.py` still targets the
-original model and its checkpoint:
+For translation, use `translate_big.py` / `translate_xl.py`;
+`translate_improved.py` targets the older v3 checkpoint:
 
 ```powershell
 .\venv\Scripts\python.exe translate_xl.py --sentence "Hello, how are you?"
+```
+
+## BTC market-state model
+
+`train_btc.py` (`config_btc.py`) trains the Model A causal Transformer on
+1-minute BTC OHLCV data from `C:/Users/Public/Documents/BTCData/btc_unified.db`.
+It predicts 5/15/60-minute-ahead log returns, direction (3-class), and
+realized volatility using 31 causal features. Splits are chronological
+(70/15/15) with a 60-row embargo; checkpoints land in `checkpoints_btc/` and
+logs in `logs/training_btc.log`. Run it only when the GPU is free:
+
+```powershell
+.\venv\Scripts\python.exe train_btc.py
 ```

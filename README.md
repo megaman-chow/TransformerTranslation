@@ -75,7 +75,8 @@ config_*.py / train_*.py / translate_*.py / evaluate_*.py   per-variant pipeline
 src/model_scratch.py        Transformer implementation (pre-norm, SDPA, beam search)
 src/dataset_improved.py     OPUS-100 dataset + tokenizer management
 src/telegram_notifier.py    optional training notifications
-src/datasets/               market-state dataset (BTC model, upcoming)
+src/datasets/               market-state dataset (BTC model)
+src/models/                 modern causal Transformer (RMSNorm/RoPE/GQA/SwiGLU)
 docs/                       research blueprints and model guides
 archive/                    legacy experiment code (see archive/README.md)
 logs/                       training logs (gitignored)
@@ -86,9 +87,10 @@ checkpoints_*/, tokenizers_*/   per-run artifacts (checkpoints gitignored)
 
 1. **Translator** — `_xl` run in progress; iterate on data/architecture until
    quality is good enough for real use.
-2. **BTC / market-state model** — decoder-only Transformer for market regime
-   classification and forecasting, building on `src/datasets/` and the
-   blueprints in `docs/`. Starts only after the translator is solid.
+2. **BTC / market-state model** — `train_btc.py` trains a decoder-only causal
+   Transformer (RMSNorm, RoPE, GQA, SwiGLU) on 31 leakage-safe causal features
+   from 1m BTC OHLCV data, predicting 5/15/60-minute ahead returns, direction,
+   and volatility. Chronological splits with embargo; see `docs/` blueprints.
 
 See `TRAINING_MANAGER.md` for ops details and `docs/` for design notes.
 

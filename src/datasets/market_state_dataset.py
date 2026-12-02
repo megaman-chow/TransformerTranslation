@@ -22,6 +22,9 @@ from src.features.market_state import MarketStateFeatures
 class MarketStateDataset(Dataset):
     """
     PyTorch Dataset for Model A market-state forecasting.
+
+    Features and targets are materialized into NumPy arrays after the
+    (expensive) pandas feature pass so __getitem__ is cheap array slicing.
     """
 
     def __init__(
@@ -35,6 +38,7 @@ class MarketStateDataset(Dataset):
         train_end: Optional[int] = None,
         val_end: Optional[int] = None,
         purge_embargo: int = 60,
+        dataframe: Optional[pd.DataFrame] = None,
     ):
         """
         Args:
@@ -47,23 +51,29 @@ class MarketStateDataset(Dataset):
             train_end: End of training period (for walk-forward)
             val_end: End of validation period (for walk-forward)
             purge_embargo: Embargo period in minutes to prevent leakage
+            dataframe: Optional precomputed feature/target DataFrame; skips
+                the load + feature-engine pass (use to share work across splits)
         """
         self.db_path = db_path
         self.lookback = lookback
         self.target_horizons = target_horizons
         self.purge_embargo = purge_embargo
-
-        # Load data
+        self._split = split
         self.feature_engine = MarketStateFeatures(lookback=lookback)
-        self.df = self.feature_engine.load_data(db_path, start_time, end_time)
 
-        print(f"Loaded {len(self.df)} rows from database")
+        if dataframe is not None:
+            self.df = dataframe
+        else:
+            # Load data
+            self.df = self.feature_engine.load_data(db_path, start_time, end_time)
 
-        # Compute features
-        self.df = self.feature_engine.compute_all_features(self.df)
+            print(f"Loaded {len(self.df)} rows from database")
 
-        # Generate targets
-        self.df = self._generate_targets()
+            # Compute features
+            self.df = self.feature_engine.compute_all_features(self.df)
+
+            # Generate targets
+            self.df = self._generate_targets()
 
         # Apply split and purging (only if not using explicit time range)
         if start_time is None and end_time is None:
@@ -72,10 +82,7 @@ class MarketStateDataset(Dataset):
             # When using explicit time range, just use all data for the specified split
             print(f"Using explicit time range, skipping split logic")
 
-        # Get valid indices
-        self.valid_indices = self._get_valid_indices()
-
-        print(f"Dataset split '{split}': {len(self.valid_indices)} samples")
+        self._materialize()
 
     def _generate_targets(self) -> pd.DataFrame:
         """
@@ -106,16 +113,11 @@ class MarketStateDataset(Dataset):
                 )
             )
 
-            # Future realized volatility (sum of squared returns)
-            future_returns = []
-            for i in range(len(df)):
-                if i + H < len(df):
-                    returns = df['log_return_1'].iloc[i + 1 : i + H + 1].values
-                    future_returns.append(np.sum(returns**2))
-                else:
-                    future_returns.append(np.nan)
-
-            df[f'target_volatility_{H}'] = future_returns
+            # Future realized volatility: sum of squared returns over the
+            # next H periods, vectorized via the cumulative sum.
+            sq = df['log_return_1'] ** 2
+            csum = sq.cumsum()
+            df[f'target_volatility_{H}'] = csum.shift(-H) - csum
 
         return df
 
@@ -182,45 +184,54 @@ class MarketStateDataset(Dataset):
 
         return self.df[mask].reset_index(drop=True)
 
-    def _get_valid_indices(self) -> List[int]:
-        """
-        Get indices where we have valid features and targets.
-
-        Returns:
-            List of valid row indices
-        """
+    def _materialize(self):
+        """Convert the pandas frame into arrays used by __getitem__."""
+        self.df = self.df.reset_index(drop=True)
         feature_cols = self.feature_engine.get_feature_columns()
-        target_cols = []
-        for H in self.target_horizons:
-            target_cols.extend([
-                f'target_return_{H}',
-                f'target_direction_{H}',
-                f'target_volatility_{H}',
-            ])
 
-        valid = []
-        for idx in range(self.lookback, len(self.df) - max(self.target_horizons)):
-            # Check features
-            features = self.df.loc[idx - self.lookback + 1 : idx, feature_cols].values
-            if np.isnan(features).any():
-                continue
+        self.feature_cols = feature_cols
+        self.feature_matrix = self.df[feature_cols].to_numpy(dtype=np.float32)
+        self.timestamps = self.df['timestamp'].to_numpy(dtype=np.int64)
 
-            # Check targets
-            targets = self.df.loc[idx, target_cols].values
-            if np.isnan(targets).any():
-                continue
+        self.target_return = np.stack(
+            [self.df[f'target_return_{H}'].to_numpy(dtype=np.float32)
+             for H in self.target_horizons], axis=1)
+        self.target_direction = np.stack(
+            [self.df[f'target_direction_{H}'].to_numpy(dtype=np.int64)
+             for H in self.target_horizons], axis=1)
+        self.target_volatility = np.stack(
+            [self.df[f'target_volatility_{H}'].to_numpy(dtype=np.float32)
+             for H in self.target_horizons], axis=1)
 
-            valid.append(idx)
+        self.valid_indices = self._get_valid_indices()
+        print(f"Dataset split '{self._split}': {len(self.valid_indices)} samples")
 
-        print(f"Valid indices: {len(valid)} out of {len(self.df)} rows")
+    def _get_valid_indices(self) -> np.ndarray:
+        """
+        Vectorized valid-index computation: a row is usable when its
+        lookback feature window and all horizon targets are NaN-free.
+        """
+        n = len(self.df)
+        feat_nan = np.isnan(self.feature_matrix).any(axis=1).astype(np.int64)
+        # Windowed NaN count ending at each row (inclusive lookback window).
+        # full[i] sums feat_nan[max(0, i-L+1) .. i]; rows with i < L-1 are
+        # masked out below regardless.
+        window_nan = np.convolve(
+            feat_nan, np.ones(self.lookback, dtype=np.int64), mode='full'
+        )[:n]
+        target_nan = (
+            np.isnan(self.target_return).any(axis=1)
+            | np.isnan(self.target_volatility).any(axis=1)
+        ).astype(np.int64)
+
+        valid = (window_nan == 0) & (target_nan == 0)
+        # Rows before the first full lookback window can never be valid;
+        # convolve already zero-pads the head, but guard explicitly.
+        valid[: self.lookback - 1] = False
+        idx = np.flatnonzero(valid)
+        print(f"Valid indices: {len(idx)} out of {n} rows")
         print(f"Lookback: {self.lookback}, Max horizon: {max(self.target_horizons)}")
-        if len(valid) == 0 and len(self.df) > 0:
-            # Debug: check first few rows
-            print("Checking NaN in features:")
-            for i in range(min(10, len(self.df))):
-                nan_count = self.df.loc[i, feature_cols].isna().sum()
-                print(f"  Row {i}: {nan_count} NaN features")
-        return valid
+        return idx
 
     def __len__(self) -> int:
         return len(self.valid_indices)
@@ -237,32 +248,41 @@ class MarketStateDataset(Dataset):
             - target_volatility: tensor of shape (n_horizons,)
             - timestamp: scalar timestamp
         """
-        row_idx = self.valid_indices[idx]
-        feature_cols = self.feature_engine.get_feature_columns()
-
-        # Get feature sequence
+        row_idx = int(self.valid_indices[idx])
         start_idx = row_idx - self.lookback + 1
-        features = self.df.loc[start_idx:row_idx, feature_cols].values
-
-        # Get targets
-        target_returns = []
-        target_directions = []
-        target_volatilities = []
-
-        for H in self.target_horizons:
-            target_returns.append(self.df.loc[row_idx, f'target_return_{H}'])
-            target_directions.append(self.df.loc[row_idx, f'target_direction_{H}'])
-            target_volatilities.append(self.df.loc[row_idx, f'target_volatility_{H}'])
-
-        timestamp = self.df.loc[row_idx, 'timestamp']
 
         return {
-            'features': torch.tensor(features, dtype=torch.float32),
-            'target_return': torch.tensor(target_returns, dtype=torch.float32),
-            'target_direction': torch.tensor(target_directions, dtype=torch.long),
-            'target_volatility': torch.tensor(target_volatilities, dtype=torch.float32),
-            'timestamp': torch.tensor(timestamp, dtype=torch.long),
+            'features': torch.from_numpy(
+                self.feature_matrix[start_idx:row_idx + 1].copy()),
+            'target_return': torch.from_numpy(
+                self.target_return[row_idx].copy()),
+            'target_direction': torch.from_numpy(
+                self.target_direction[row_idx].copy()),
+            'target_volatility': torch.from_numpy(
+                self.target_volatility[row_idx].copy()),
+            'timestamp': torch.tensor(self.timestamps[row_idx], dtype=torch.long),
         }
+
+
+def load_processed_frame(
+    db_path: str,
+    lookback: int = 512,
+    target_horizons: List[int] = [5, 15, 60],
+) -> Tuple[pd.DataFrame, MarketStateFeatures]:
+    """
+    Load OHLCV data and compute all features + targets once, returning the
+    processed frame so multiple dataset splits can share the expensive pass.
+    """
+    feature_engine = MarketStateFeatures(lookback=lookback)
+    df = feature_engine.load_data(db_path)
+    print(f"Loaded {len(df)} rows from database")
+    df = feature_engine.compute_all_features(df)
+
+    tmp = MarketStateDataset.__new__(MarketStateDataset)
+    tmp.df = df
+    tmp.target_horizons = target_horizons
+    df = tmp._generate_targets()
+    return df, feature_engine
 
 
 def create_walk_forward_splits(
