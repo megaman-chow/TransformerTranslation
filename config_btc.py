@@ -8,8 +8,11 @@ DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 DB_PATH = r"C:/Users/Public/Documents/BTCData/btc_unified.db"
 LOOKBACK = 512                 # candles of context per sample
 TARGET_HORIZONS = [5, 15, 60]  # minutes ahead
-N_FEATURES = 31
+N_FEATURES = 55                # 31 base market + 3 mtf x 8
 PURGE_EMBARGO = 60             # rows (= minutes) trimmed at split boundaries
+# Higher-timeframe bars (minutes) for causal multi-timeframe features;
+# empty tuple disables them. Adds 8 features per timeframe.
+MTF_TIMEFRAMES = (5, 15, 60)
 
 # Oscillation feature slots (A/B blueprint section 02/09).
 # 'none' reserves neutral zero slots (Model A / A0 baseline);
@@ -47,8 +50,14 @@ WEIGHT_DECAY = 0.01
 LAMBDA_RETURN = 1.0
 LAMBDA_DIRECTION = 1.0
 LAMBDA_VOLATILITY = 0.5
+LAMBDA_QUANTILE = 1.0
 RETURN_SCALE = 1e4             # log-return -> basis points
 VOLATILITY_SCALE = 1e4
+
+# Return-distribution head (blueprint section 15 "Distribution" target;
+# pinball loss is the primary A/B metric per section 12).
+N_QUANTILES = 5
+QUANTILE_LEVELS = [0.1, 0.25, 0.5, 0.75, 0.9]
 
 CHECKPOINT_DIR = "checkpoints_btc"
 LOG_NAME = "training_btc.log"

@@ -60,6 +60,7 @@ def build_fold_datasets(df, timestamps, fold):
         dataframe=df,
         oscillation_mode=config.OSCILLATION_MODE,
         osc_scales=config.OSC_SCALES,
+        mtf_timeframes=config.MTF_TIMEFRAMES,
     )
     train = MarketStateDataset(split="train", train_end=train_end,
                               val_end=val_end, **common)
@@ -108,9 +109,10 @@ def run_fold(fold_idx, fold, df, timestamps, epochs, out_dir):
         t0 = time.time()
         losses = train_btc.train_epoch(model, train_loader, opt, step,
                                        total_steps)
-        (vt, vr, vd, vv), vacc = train_btc.evaluate(model, val_loader)
+        (vt, vr, vd, vv, vq), vacc = train_btc.evaluate(model, val_loader)
         print(f"  epoch {epoch}: train {losses[0]:.4f} val {vt:.4f} "
-              f"dir_acc {vacc:.3f} ({(time.time()-t0)/60:.1f} min)")
+              f"dir_acc {vacc:.3f} quantile {vq:.4f} "
+              f"({(time.time()-t0)/60:.1f} min)")
         if vt < best_val:
             best_val = vt
             best_state = {k: v.detach().cpu().clone()
@@ -123,7 +125,7 @@ def run_fold(fold_idx, fold, df, timestamps, epochs, out_dir):
                 break
 
     model.load_state_dict(best_state)
-    (tt, tr_, td, tv), tacc = train_btc.evaluate(model, test_loader)
+    (tt, tr_, td, tv, tq), tacc = train_btc.evaluate(model, test_loader)
     metrics = {
         "fold": fold_idx,
         "fractions": fold,
@@ -132,6 +134,7 @@ def run_fold(fold_idx, fold, df, timestamps, epochs, out_dir):
         "test_return_mse": float(tr_),
         "test_direction_loss": float(td),
         "test_volatility_mse": float(tv),
+        "test_quantile_loss": float(tq),
         "test_direction_acc": float(tacc),
         "train_samples": len(train), "val_samples": len(val),
         "test_samples": len(test),
@@ -149,10 +152,12 @@ def run_fold(fold_idx, fold, df, timestamps, epochs, out_dir):
             "max_seq_len": config.MAX_SEQ_LEN,
             "n_features": train.feature_matrix.shape[1],
             "n_horizons": len(config.TARGET_HORIZONS),
+            "n_quantiles": config.N_QUANTILES,
             "lookback": config.LOOKBACK,
             "target_horizons": config.TARGET_HORIZONS,
             "oscillation_mode": config.OSCILLATION_MODE,
             "osc_scales": list(config.OSC_SCALES),
+            "mtf_timeframes": list(config.MTF_TIMEFRAMES),
         },
         "fold": metrics,
     }, fold_dir / "best.pt")
@@ -177,6 +182,7 @@ def main():
         include_oscillation=(config.OSCILLATION_MODE != "none"),
         osc_scales=config.OSC_SCALES,
         osc_surrogate=(config.OSCILLATION_MODE == "surrogate"),
+        mtf_timeframes=config.MTF_TIMEFRAMES,
     )
     timestamps = df["timestamp"].to_numpy()
 

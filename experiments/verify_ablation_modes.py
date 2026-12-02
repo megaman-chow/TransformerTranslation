@@ -45,6 +45,7 @@ def main():
         target_horizons=config.TARGET_HORIZONS,
         include_oscillation=True,
         osc_scales=config.OSC_SCALES,
+        mtf_timeframes=config.MTF_TIMEFRAMES,
     )
     timestamps = df["timestamp"].to_numpy()
     n = len(timestamps)
@@ -62,9 +63,12 @@ def main():
     results = {}
     for mode in ("none", "real", "phase", "scalars", "quality", "shuffle"):
         ds = MarketStateDataset(split="test", val_end=val_end,
-                               oscillation_mode=mode, **common)
+                               oscillation_mode=mode,
+        mtf_timeframes=config.MTF_TIMEFRAMES,
+        **common)
         mat = ds.feature_matrix
-        assert mat.shape[1] == 66, (mode, mat.shape)
+        expected_w = 55 + 35  # 31 base + 24 mtf + 35 osc slots
+        assert mat.shape[1] == expected_w, (mode, mat.shape)
         results[mode] = col_stats(mat, ds.feature_cols,
                                   ["amp", "phase_sin", "period", "snr"])
         print(f"{mode:>8}: width={mat.shape[1]} "

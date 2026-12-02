@@ -97,8 +97,13 @@ checkpoints_*/, tokenizers_*/   per-run artifacts (checkpoints gitignored)
    - Ablation/null configs ready per blueprint §13: `config_btc_b2`
      (phase-only), `config_btc_b3` (scalars-only), `config_btc_b5`
      (quality-only), `config_btc_n1` (shuffled slots), `config_btc_n2`
-     (surrogate-derived features). All keep identical input width (66)
-     and parameter count — only information content changes.
+     (surrogate-derived features). All keep identical input width (90:
+     55 market + 35 oscillation slots) and parameter count — only
+     information content changes.
+   - Multi-timeframe features (`src/features/multi_timeframe.py`):
+     causal 5m/15m/1h bar aggregates (returns, vol, momentum, range,
+     body, volume change, RSI) joined as-of onto the 1m grid — 24 extra
+     market features, information-cutoff safe.
    - Detector qualification lives in `experiments/`: synthetic recovery
      benchmark (`oscillation_benchmark.py`), null-gate + prefix-invariance
      leakage tests (`oscillation_gates.py`), and the paired walk-forward

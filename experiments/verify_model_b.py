@@ -21,6 +21,7 @@ df, _ = load_processed_frame(
     target_horizons=config.TARGET_HORIZONS,
     include_oscillation=True,
     osc_scales=config.OSC_SCALES,
+    mtf_timeframes=config.MTF_TIMEFRAMES,
 )
 print(f"frame: {df.shape}, osc cols: {sum(c.startswith('osc_') for c in df.columns)}")
 
@@ -37,6 +38,7 @@ kwargs = dict(
     dataframe=df,
     oscillation_mode="real",
     osc_scales=config.OSC_SCALES,
+    mtf_timeframes=config.MTF_TIMEFRAMES,
 )
 train = MarketStateDataset(split="train", train_end=train_end, **kwargs)
 val = MarketStateDataset(split="validation", train_end=train_end, val_end=val_end, **kwargs)

@@ -43,6 +43,7 @@ def load_model(ckpt_path, device):
         d_ff=c["d_ff"],
         max_seq_len=c["max_seq_len"],
         n_horizons=c["n_horizons"],
+        n_quantiles=c.get("n_quantiles", 5),
     ).to(device)
     model.load_state_dict(ckpt["model_state_dict"])
     model.eval()
@@ -52,19 +53,21 @@ def load_model(ckpt_path, device):
 @torch.no_grad()
 def predict(model, dataset, device, batch_size):
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=False)
-    rets, logits, vols, ts = [], [], [], []
+    rets, logits, vols, quants, ts = [], [], [], [], []
     for batch in loader:
         x = batch["features"].to(device)
         out = model(x)
         rets.append(out["return_pred"].cpu())
         logits.append(out["direction_logits"].cpu())
         vols.append(out["volatility_pred"].cpu())
+        quants.append(out["quantile_pred"].cpu())
         ts.append(batch["timestamp"])
     return (torch.cat(rets).numpy(), torch.cat(logits).numpy(),
-            torch.cat(vols).numpy(), torch.cat(ts).numpy())
+            torch.cat(vols).numpy(), torch.cat(quants).numpy(),
+            torch.cat(ts).numpy())
 
 
-def per_sample_losses(ret_pred, dir_logits, vol_pred, ds):
+def per_sample_losses(ret_pred, dir_logits, vol_pred, quant_pred, ds):
     """Return dict of per-sample loss arrays, one entry per horizon."""
     vi = ds.valid_indices
     y_ret = ds.target_return[vi]      # (N, H) raw log returns
@@ -81,8 +84,11 @@ def per_sample_losses(ret_pred, dir_logits, vol_pred, ds):
     eps = 1e-9
     onehot = np.eye(3)[y_dir]  # (N, H, 3)
 
+    q_pred_bp = quant_pred * config_a.RETURN_SCALE      # (N, H, Q)
+    taus = np.asarray(config_a.QUANTILE_LEVELS)         # (Q,)
+
     losses = {"ret_se": {}, "dir_logloss": {}, "dir_brier": {},
-              "dir_acc": {}, "vol_se": {}}
+              "dir_acc": {}, "vol_se": {}, "ret_pinball": {}}
     for k, hz in enumerate(config_a.TARGET_HORIZONS):
         losses["ret_se"][hz] = (ret_pred_bp[:, k] - y_ret_bp[:, k]) ** 2
         losses["vol_se"][hz] = (vol_pred_sc[:, k] - y_vol_sc[:, k]) ** 2
@@ -91,6 +97,10 @@ def per_sample_losses(ret_pred, dir_logits, vol_pred, ds):
         losses["dir_brier"][hz] = ((probs[:, k, :] - onehot[:, k, :]) ** 2).sum(-1)
         losses["dir_acc"][hz] = (dir_logits[:, k, :].argmax(-1)
                                  == y_dir[:, k]).astype(float)
+        # Pinball loss averaged over quantiles = primary metric (bp units).
+        err = y_ret_bp[:, k][:, None] - q_pred_bp[:, k, :]
+        pinball = np.maximum(taus * err, (taus - 1.0) * err)
+        losses["ret_pinball"][hz] = pinball.mean(axis=1)
     return losses, (y_ret, y_dir, y_vol)
 
 
@@ -138,6 +148,7 @@ def main():
         include_oscillation=True,
         osc_scales=config_a.OSC_SCALES,
         osc_surrogate=args.surrogate_frame,
+        mtf_timeframes=config_a.MTF_TIMEFRAMES,
     )
     timestamps = df["timestamp"].to_numpy()
     n_rows = len(timestamps)
@@ -151,6 +162,7 @@ def main():
         purge_embargo=config_a.PURGE_EMBARGO,
         dataframe=df,
         osc_scales=config_a.OSC_SCALES,
+        mtf_timeframes=config_a.MTF_TIMEFRAMES,
     )
     ds_a = MarketStateDataset(split="test", val_end=val_end,
                              oscillation_mode=args.mode_a, **common)
@@ -178,10 +190,10 @@ def main():
     pred_b = predict(model_b, ds_b, device, args.batch_size)
 
     # Sanity: predictions must align on timestamps.
-    assert np.array_equal(pred_a[3], pred_b[3])
+    assert np.array_equal(pred_a[4], pred_b[4])
 
-    la, (y_ret, y_dir, y_vol) = per_sample_losses(*pred_a[:3], ds_a)
-    lb, _ = per_sample_losses(*pred_b[:3], ds_b)
+    la, (y_ret, y_dir, y_vol) = per_sample_losses(*pred_a[:4], ds_a)
+    lb, _ = per_sample_losses(*pred_b[:4], ds_b)
 
     # --- Trivial baselines (M0) -------------------------------------
     print("\n== Baselines (test set) ==")
@@ -207,9 +219,9 @@ def main():
     print(header)
     rows = []
     for hz in config_a.TARGET_HORIZONS:
-        for metric, sign in (("ret_se", -1), ("vol_se", -1),
-                             ("dir_logloss", -1), ("dir_brier", -1),
-                             ("dir_acc", +1)):
+        for metric, sign in (("ret_pinball", -1), ("ret_se", -1),
+                             ("vol_se", -1), ("dir_logloss", -1),
+                             ("dir_brier", -1), ("dir_acc", +1)):
             a = la[metric][hz]
             b = lb[metric][hz]
             diff = (b - a) * sign  # positive delta = B better

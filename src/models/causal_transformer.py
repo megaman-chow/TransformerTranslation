@@ -308,6 +308,7 @@ class MarketStateTransformer(nn.Module):
         rope_base: int = 10000,
         dropout: float = 0.1,
         n_horizons: int = 3,
+        n_quantiles: int = 5,
     ):
         """
         Args:
@@ -321,6 +322,7 @@ class MarketStateTransformer(nn.Module):
             rope_base: RoPE base frequency
             dropout: Dropout rate
             n_horizons: Number of prediction horizons
+            n_quantiles: Number of return-distribution quantiles per horizon
         """
         super().__init__()
 
@@ -330,6 +332,7 @@ class MarketStateTransformer(nn.Module):
         self.n_query_heads = n_query_heads
         self.n_kv_heads = n_kv_heads
         self.n_horizons = n_horizons
+        self.n_quantiles = n_quantiles
 
         # Input projection
         self.input_proj = nn.Linear(n_features, d_model)
@@ -355,6 +358,9 @@ class MarketStateTransformer(nn.Module):
         self.return_head = nn.Linear(d_model, n_horizons)  # Expected return
         self.direction_head = nn.Linear(d_model, n_horizons * 3)  # Direction (3 classes)
         self.volatility_head = nn.Linear(d_model, n_horizons)  # Volatility
+        # Return-distribution head: n_quantiles quantile estimates per
+        # horizon (blueprint section 15 "Distribution" target).
+        self.quantile_head = nn.Linear(d_model, n_horizons * n_quantiles)
 
         # Initialize weights
         self._init_weights()
@@ -402,11 +408,17 @@ class MarketStateTransformer(nn.Module):
         return_pred = self.return_head(last_token)  # (batch, n_horizons)
         direction_logits = self.direction_head(last_token).view(-1, self.n_horizons, 3)  # (batch, n_horizons, 3)
         volatility_pred = self.volatility_head(last_token)  # (batch, n_horizons)
+        quantile_pred = self.quantile_head(last_token).view(
+            -1, self.n_horizons, self.n_quantiles
+        )  # (batch, n_horizons, n_quantiles)
+        # Keep quantile estimates monotone (isotonic safeguard).
+        quantile_pred, _ = torch.sort(quantile_pred, dim=-1)
 
         return {
             'return_pred': return_pred,
             'direction_logits': direction_logits,
             'volatility_pred': volatility_pred,
+            'quantile_pred': quantile_pred,
         }
 
     def get_num_params(self) -> int:

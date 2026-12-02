@@ -49,6 +49,7 @@ def build_datasets():
         include_oscillation=(config.OSCILLATION_MODE != "none"),
         osc_scales=config.OSC_SCALES,
         osc_surrogate=(config.OSCILLATION_MODE == "surrogate"),
+        mtf_timeframes=config.MTF_TIMEFRAMES,
     )
     timestamps = df["timestamp"].to_numpy()
     n = len(timestamps)
@@ -64,6 +65,7 @@ def build_datasets():
         dataframe=df,
         oscillation_mode=config.OSCILLATION_MODE,
         osc_scales=config.OSC_SCALES,
+        mtf_timeframes=config.MTF_TIMEFRAMES,
     )
     train = MarketStateDataset(split="train", train_end=train_end, **kwargs)
     val = MarketStateDataset(
@@ -97,6 +99,7 @@ def build_model(n_features):
         rope_base=config.ROPE_BASE,
         dropout=config.DROPOUT,
         n_horizons=len(config.TARGET_HORIZONS),
+        n_quantiles=config.N_QUANTILES,
     ).to(config.DEVICE)
 
 
@@ -120,26 +123,36 @@ def compute_loss(outputs, batch):
     )
     vol_loss = F.mse_loss(outputs["volatility_pred"], target_vol)
 
+    # Pinball loss for the return-distribution head (primary metric per
+    # the A/B blueprint section 12).
+    q_pred = outputs["quantile_pred"]  # (B, H, Q), bp units
+    q_y = target_return.unsqueeze(-1)  # (B, H, 1)
+    tau = torch.tensor(config.QUANTILE_LEVELS, device=config.DEVICE,
+                       dtype=q_pred.dtype).view(1, 1, -1)
+    err = q_y - q_pred
+    quantile_loss = torch.maximum(tau * err, (tau - 1.0) * err).mean()
+
     total = (
         config.LAMBDA_RETURN * return_loss
         + config.LAMBDA_DIRECTION * direction_loss
         + config.LAMBDA_VOLATILITY * vol_loss
+        + config.LAMBDA_QUANTILE * quantile_loss
     )
-    return total, return_loss, direction_loss, vol_loss
+    return total, return_loss, direction_loss, vol_loss, quantile_loss
 
 
 @torch.no_grad()
 def evaluate(model, dataloader):
     model.eval()
-    totals = torch.zeros(4, device=config.DEVICE)
+    totals = torch.zeros(5, device=config.DEVICE)
     count = 0
     correct = 0
     direction_total = 0
     for batch in dataloader:
         features = batch["features"].to(config.DEVICE)
         outputs = model(features)
-        total, r, d, v = compute_loss(outputs, batch)
-        totals += torch.stack([total, r, d, v]) * features.size(0)
+        total, r, d, v, q = compute_loss(outputs, batch)
+        totals += torch.stack([total, r, d, v, q]) * features.size(0)
         count += features.size(0)
         preds = outputs["direction_logits"].argmax(-1)
         correct += (preds == batch["target_direction"].to(config.DEVICE)).sum().item()
@@ -149,7 +162,7 @@ def evaluate(model, dataloader):
 
 def train_epoch(model, dataloader, optimizer, step, total_steps):
     model.train()
-    totals = torch.zeros(4, device=config.DEVICE)
+    totals = torch.zeros(5, device=config.DEVICE)
     count = 0
     for batch in tqdm(dataloader, desc="Training"):
         features = batch["features"].to(config.DEVICE)
@@ -160,12 +173,12 @@ def train_epoch(model, dataloader, optimizer, step, total_steps):
 
         optimizer.zero_grad(set_to_none=True)
         outputs = model(features)
-        total, r, d, v = compute_loss(outputs, batch)
+        total, r, d, v, q = compute_loss(outputs, batch)
         total.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), config.GRAD_CLIP)
         optimizer.step()
 
-        totals += torch.stack([total, r, d, v]).detach() * features.size(0)
+        totals += torch.stack([total, r, d, v, q]).detach() * features.size(0)
         count += features.size(0)
     return (totals / count).cpu().numpy()
 
@@ -262,12 +275,12 @@ def main():
         epoch_started = time.time()
 
         train_losses = train_epoch(model, train_loader, optimizer, step, total_steps)
-        (val_total, val_r, val_d, val_v), val_acc = evaluate(model, val_loader)
+        (val_total, val_r, val_d, val_v, val_q), val_acc = evaluate(model, val_loader)
 
         print(
             f"Train loss {train_losses[0]:.4f} | Val loss {val_total:.4f} "
-            f"(return {val_r:.4f}, dir {val_d:.4f}, vol {val_v:.4f}) "
-            f"| Val direction acc {val_acc:.3f}"
+            f"(return {val_r:.4f}, dir {val_d:.4f}, vol {val_v:.4f}, "
+            f"quantile {val_q:.4f}) | Val direction acc {val_acc:.3f}"
         )
 
         improved = val_total < best_val_loss
@@ -290,10 +303,12 @@ def main():
                         "max_seq_len": config.MAX_SEQ_LEN,
                         "n_features": train_dataset.feature_matrix.shape[1],
                         "n_horizons": len(config.TARGET_HORIZONS),
+                        "n_quantiles": config.N_QUANTILES,
                         "lookback": config.LOOKBACK,
                         "target_horizons": config.TARGET_HORIZONS,
                         "oscillation_mode": config.OSCILLATION_MODE,
                         "osc_scales": list(config.OSC_SCALES),
+                        "mtf_timeframes": list(config.MTF_TIMEFRAMES),
                         "data_rows": int(train_dataset.full_frame_rows),
                     },
                     "feature_mean": train_dataset.feature_mean,
@@ -322,10 +337,12 @@ def main():
                     "max_seq_len": config.MAX_SEQ_LEN,
                     "n_features": train_dataset.feature_matrix.shape[1],
                     "n_horizons": len(config.TARGET_HORIZONS),
+                    "n_quantiles": config.N_QUANTILES,
                     "lookback": config.LOOKBACK,
                     "target_horizons": config.TARGET_HORIZONS,
                     "oscillation_mode": config.OSCILLATION_MODE,
                     "osc_scales": list(config.OSC_SCALES),
+                    "mtf_timeframes": list(config.MTF_TIMEFRAMES),
                     "data_rows": int(train_dataset.full_frame_rows),
                 },
                 "feature_mean": train_dataset.feature_mean,
@@ -351,10 +368,10 @@ def main():
     # Final held-out test evaluation on the best checkpoint.
     ckpt = torch.load(best_path, map_location=config.DEVICE, weights_only=True)
     model.load_state_dict(ckpt["model_state_dict"])
-    (test_total, test_r, test_d, test_v), test_acc = evaluate(model, test_loader)
+    (test_total, test_r, test_d, test_v, test_q), test_acc = evaluate(model, test_loader)
     print(
         f"\nTEST: loss {test_total:.4f} (return {test_r:.4f}, dir {test_d:.4f}, "
-        f"vol {test_v:.4f}) | direction acc {test_acc:.3f} "
+        f"vol {test_v:.4f}, quantile {test_q:.4f}) | direction acc {test_acc:.3f} "
         f"(best epoch {ckpt['epoch']})"
     )
     safe_notify(

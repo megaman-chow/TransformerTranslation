@@ -8,6 +8,11 @@ import pandas as pd
 from typing import Optional, Tuple
 import sqlite3
 
+from src.features.multi_timeframe import (
+    compute_multitimeframe_features,
+    get_mtf_columns,
+)
+
 
 class MarketStateFeatures:
     """
@@ -15,12 +20,18 @@ class MarketStateFeatures:
     No oscillation features - only direct price/volume/momentum/volatility features.
     """
 
-    def __init__(self, lookback: int = 512):
+    def __init__(self, lookback: int = 512, mtf_timeframes=()):
         """
         Args:
             lookback: Number of past candles to use for feature computation
+            mtf_timeframes: higher-timeframe bar lengths in minutes
+                (e.g. (5, 15, 60)); empty disables multi-timeframe features
         """
         self.lookback = lookback
+        self.mtf_timeframes = tuple(mtf_timeframes)
+        self._mtf_cols = (
+            get_mtf_columns(self.mtf_timeframes) if self.mtf_timeframes else []
+        )
 
     def load_data(
         self,
@@ -346,6 +357,9 @@ class MarketStateFeatures:
         df = self.compute_bollinger_features(df)
         df = self.compute_quality_features(df)
 
+        if self.mtf_timeframes:
+            df, _ = compute_multitimeframe_features(df, self.mtf_timeframes)
+
         return df
 
     def get_feature_columns(self) -> list:
@@ -391,7 +405,7 @@ class MarketStateFeatures:
             # Quality
             'has_nan',
             'gap_count',
-        ]
+        ] + self._mtf_cols
 
     def create_sequence(
         self, df: pd.DataFrame, idx: int, feature_cols: Optional[list] = None

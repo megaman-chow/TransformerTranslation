@@ -67,6 +67,7 @@ class MarketStateDataset(Dataset):
         dataframe: Optional[pd.DataFrame] = None,
         oscillation_mode: str = "none",
         osc_scales=(15, 30, 60, 120, 240),
+        mtf_timeframes=(),
     ):
         """
         Args:
@@ -99,7 +100,8 @@ class MarketStateDataset(Dataset):
         self.target_horizons = target_horizons
         self.purge_embargo = purge_embargo
         self._split = split
-        self.feature_engine = MarketStateFeatures(lookback=lookback)
+        self.feature_engine = MarketStateFeatures(
+            lookback=lookback, mtf_timeframes=mtf_timeframes)
 
         if dataframe is not None:
             self.df = dataframe
@@ -390,12 +392,14 @@ def load_processed_frame(
     include_oscillation: bool = False,
     osc_scales=(15, 30, 60, 120, 240),
     osc_surrogate: bool = False,
+    mtf_timeframes=(),
 ) -> Tuple[pd.DataFrame, MarketStateFeatures]:
     """
     Load OHLCV data and compute all features + targets once, returning the
     processed frame so multiple dataset splits can share the expensive pass.
     """
-    feature_engine = MarketStateFeatures(lookback=lookback)
+    feature_engine = MarketStateFeatures(
+        lookback=lookback, mtf_timeframes=mtf_timeframes)
     df = feature_engine.load_data(db_path)
     print(f"Loaded {len(df)} rows from database")
     df = feature_engine.compute_all_features(df)
