@@ -12,7 +12,8 @@ Per scale p we emit:
     osc_{p}m_phase_cos  cos of component phase
     osc_{p}m_phase_vel  smoothed instantaneous angular frequency (rad/row)
     osc_{p}m_period     estimated period in rows, clipped to sane range
-    osc_{p}m_snr        amplitude / trailing noise floor
+    osc_{p}m_snr        coherent-phasor SNR: |EMA(Z)| / (1.05*env - |EMA(Z)|),
+                        self-normalizing so coloured noise cannot fake a peak
     osc_{p}m_valid      1 when warm-up passed and SNR exceeds threshold
 
 Reference: docs/BTC_Market_State_AB_Comparison_Blueprint.txt section 05.
@@ -66,31 +67,26 @@ class OscillationStateFeatures:
             r = np.concatenate([[0.0], r])
         r = np.nan_to_num(r, nan=0.0, posinf=0.0, neginf=0.0)
 
-        # Trailing noise floor: rolling std of returns (causal).
-        noise = (
-            pd.Series(r)
-            .rolling(self.noise_window, min_periods=64)
-            .std()
-            .to_numpy()
-        )
-        noise = np.nan_to_num(noise, nan=np.nanstd(r) if len(r) else 0.0)
-
+        abs_r = np.abs(r)
         n = len(r)
         t = np.arange(n, dtype=np.float64)
 
         for p in self.scales:
-            cols = self._estimate_scale(r, noise, t, p, n)
+            cols = self._estimate_scale(r, abs_r, t, p, n)
             for suffix, values in cols.items():
                 df[f"osc_{p}m_{suffix}"] = values
         return df
 
-    def _estimate_scale(self, r, noise, t, period, n):
+    def _estimate_scale(self, r, abs_r, t, period, n):
         omega = 2.0 * np.pi / period
         # Demodulate: shift the candidate band to DC, then causal-lowpass.
         z = r * np.exp(-1j * omega * t)
         # EMA time constant ~ period/4, clamped for stability.
         alpha = float(np.clip(4.0 / period, 0.02, 0.5))
         Z = _causal_ema(z, alpha)
+        # Mean demodulated magnitude: |z_t| == |r_t|, so one real EMA gives
+        # the local envelope floor for this scale's bandwidth.
+        env = _causal_ema(abs_r, alpha)
         # Re-modulate to recover the component's analytic-ish signal.
         S = Z * np.exp(1j * omega * t)
 
@@ -102,9 +98,14 @@ class OscillationStateFeatures:
         alpha_f = float(np.clip(8.0 / period, 0.03, 0.4))
         inst_freq = _causal_ema(dphase, alpha_f)
 
-        # In-band noise estimate for the SNR gate.
-        band_noise = noise * np.sqrt(alpha / 2.0) + 1e-12
-        snr = amp / band_noise
+        # Self-normalized SNR: |EMA(Z)| is the coherent (phase-locked)
+        # phasor magnitude; env tracks the total demodulated power including
+        # noise. For pure noise the phasor cancels (A << env); for a stable
+        # sinusoid A approaches env, so snr = A / (1.05*env - A) stays
+        # bounded and needs no assumed noise colour.
+        coherent = np.abs(Z)
+        floor = 1.05 * env - coherent + 1e-12
+        snr = coherent / floor
 
         warmup = int(self.warmup_mult * period)
         valid = ((snr > self.snr_threshold) & (np.arange(n) >= warmup)).astype(np.float64)

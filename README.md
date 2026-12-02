@@ -87,10 +87,20 @@ checkpoints_*/, tokenizers_*/   per-run artifacts (checkpoints gitignored)
 
 1. **Translator** — `_xl` run in progress; iterate on data/architecture until
    quality is good enough for real use.
-2. **BTC / market-state model** — `train_btc.py` trains a decoder-only causal
-   Transformer (RMSNorm, RoPE, GQA, SwiGLU) on 31 leakage-safe causal features
-   from 1m BTC OHLCV data, predicting 5/15/60-minute ahead returns, direction,
-   and volatility. Chronological splits with embargo; see `docs/` blueprints.
+2. **BTC / market-state model** — paired A/B experiment per
+   `docs/BTC_Market_State_AB_Comparison_Blueprint.txt`:
+   - `train_btc.py` (Model A): 31 direct market features; oscillation input
+     slots reserved as zeros so both models share identical width.
+   - `train_btc_b.py` (Model B): same architecture + 35 causal oscillation
+     features (5 scales × amp/phase/period/SNR/valid) from
+     `src/features/oscillation_state.py`.
+   - Detector qualification lives in `experiments/`: synthetic recovery
+     benchmark (`oscillation_benchmark.py`), null-gate + prefix-invariance
+     leakage tests (`oscillation_gates.py`), and the paired walk-forward
+     comparison with block-bootstrap CIs (`eval_btc_ab.py`).
+   Both use 1m BTC OHLCV from `btc_unified.db`, chronological splits with
+   embargo, and multi-task heads for 5/15/60-minute returns, direction, and
+   volatility.
 
 See `TRAINING_MANAGER.md` for ops details and `docs/` for design notes.
 

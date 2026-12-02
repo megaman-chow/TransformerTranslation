@@ -50,6 +50,31 @@ def make_returns(kind, n=20000, period=60.0, amp=0.01, snr_db=10.0,
             vol[start:start + 2000] = rng.uniform(0.5, 3.0)
         sig = sig + noise * vol
         return sig, None
+    elif kind == "red_noise_bg":
+        # Sinusoid buried in AR(1) colored noise (market-like background).
+        phase = 2 * np.pi * t / period + 0.7
+        sig = amp * np.sin(phase)
+        ar = np.zeros(n)
+        e = rng.normal(0, sigma, n)
+        rho = 0.9
+        for i in range(1, n):
+            ar[i] = rho * ar[i - 1] + e[i]
+        # Scale AR noise to comparable power.
+        ar *= sigma / max(1e-12, ar.std())
+        return sig + ar, (period, 0.7)
+    elif kind == "multi_freq":
+        # Two close sinusoids: tests scale separation / beating.
+        p2 = period * 1.25
+        phase = 2 * np.pi * t / period + 0.7
+        sig = amp * np.sin(phase) + 0.6 * amp * np.sin(2 * np.pi * t / p2 + 1.9)
+        return sig + noise, (period, 0.7)
+    elif kind == "gaps":
+        # Sinusoid with missing stretches (exchange downtime).
+        phase = 2 * np.pi * t / period + 0.7
+        sig = amp * np.sin(phase) + noise
+        for start in range(3000, n, 7000):
+            sig[start:start + 900] = np.nan
+        return sig, (period, 0.7)
     else:
         raise ValueError(kind)
     return sig + noise, (period, 0.7)
@@ -96,6 +121,9 @@ def main():
         ("am", dict(kind="am", snr_db=15)),
         ("intermittent", dict(kind="intermittent", snr_db=15)),
         ("trend_jumps (no periodic)", dict(kind="trend_jumps", snr_db=10)),
+        ("red_noise_bg snr=10dB", dict(kind="red_noise_bg", snr_db=10)),
+        ("multi_freq", dict(kind="multi_freq", snr_db=15)),
+        ("gaps", dict(kind="gaps", snr_db=15)),
     ]
     for name, kw in cases:
         res = evaluate_case(**kw)
