@@ -203,3 +203,54 @@ class TransformerScratch(nn.Module):
             if finished.all():
                 break
         return tgt
+
+    @torch.no_grad()
+    def beam_decode(self, src, start_symbol, end_symbol, beam_width=4,
+                    max_len=None, length_penalty=0.7):
+        """Beam search for a single source sequence; returns token ids."""
+        self.eval()
+        max_len = max_len or self.max_len
+        enc_out, src_mask = self.encode(src)
+        # Beams are (token_ids, cumulative_logprob); all active beams share a length.
+        beams = [([start_symbol], 0.0)]
+        completed = []
+
+        for _ in range(max_len - 1):
+            if not beams:
+                break
+            n = len(beams)
+            seqs = torch.tensor(
+                [tokens for tokens, _ in beams], dtype=torch.long, device=src.device
+            )
+            enc = enc_out.expand(n, -1, -1)
+            mask = src_mask.expand(n, -1, -1, -1)
+            logits = self.decode(seqs, enc, mask)[:, -1].float()
+            logp = F.log_softmax(logits, dim=-1)
+
+            candidates = []
+            for i, (tokens, score) in enumerate(beams):
+                topk = logp[i].topk(beam_width)
+                for prob, idx in zip(topk.values.tolist(), topk.indices.tolist()):
+                    new_tokens = tokens + [idx]
+                    new_score = score + prob
+                    if idx == end_symbol:
+                        completed.append((new_tokens, new_score))
+                    else:
+                        candidates.append((new_tokens, new_score))
+
+            candidates.sort(key=lambda item: item[1], reverse=True)
+            beams = candidates[:beam_width]
+
+        # Remaining active beams are truncated hypotheses.
+        for tokens, score in beams:
+            completed.append((tokens + [end_symbol], score))
+        if not completed:
+            return torch.tensor([[start_symbol, end_symbol]], device=src.device)
+
+        def normalized(item):
+            tokens, score = item
+            # GNMT-style length normalization: ((5 + len) / 6) ** alpha
+            return score / (((5 + len(tokens)) / 6) ** length_penalty)
+
+        best_tokens = max(completed, key=normalized)[0]
+        return torch.tensor([best_tokens], device=src.device)

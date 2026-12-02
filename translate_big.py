@@ -34,7 +34,8 @@ def load_model(src_tokenizer, tgt_tokenizer, checkpoint_path):
     return model
 
 
-def translate_sentence(model, src_tokenizer, tgt_tokenizer, sentence):
+def translate_sentence(model, src_tokenizer, tgt_tokenizer, sentence,
+                       beam_width=1, length_penalty=0.7):
     encoded = src_tokenizer.encode(sentence)
     src_ids = encoded.ids
     pad_id = src_tokenizer.token_to_id("<pad>")
@@ -49,7 +50,15 @@ def translate_sentence(model, src_tokenizer, tgt_tokenizer, sentence):
 
     sos_id = tgt_tokenizer.token_to_id("<sos>")
     eos_id = tgt_tokenizer.token_to_id("<eos>")
-    output = model.greedy_decode(src_tensor, sos_id, eos_id, max_len=config.MAX_SEQ_LEN)
+    if beam_width > 1:
+        src_tensor = src_tensor[:1]
+        output = model.beam_decode(
+            src_tensor, sos_id, eos_id,
+            beam_width=beam_width, max_len=config.MAX_SEQ_LEN,
+            length_penalty=length_penalty,
+        )
+    else:
+        output = model.greedy_decode(src_tensor, sos_id, eos_id, max_len=config.MAX_SEQ_LEN)
     return tgt_tokenizer.decode(output[0].tolist(), skip_special_tokens=True)
 
 
@@ -58,6 +67,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--checkpoint", default=os.path.join(config.CHECKPOINT_DIR, "best.pt"))
     parser.add_argument("--sentence", default="Hello, how are you?")
+    parser.add_argument("--beam", type=int, default=4, help="Beam width (1 = greedy)")
+    parser.add_argument("--alpha", type=float, default=0.7, help="Length penalty")
     args = parser.parse_args()
 
     src_path, tgt_path = get_tokenizer_paths(config.TOKENIZER_DIR, config.SRC_LANG, config.TGT_LANG)
@@ -67,7 +78,10 @@ def main():
     tgt_tokenizer.no_truncation()
     model = load_model(src_tokenizer, tgt_tokenizer, args.checkpoint)
 
-    translation = translate_sentence(model, src_tokenizer, tgt_tokenizer, args.sentence)
+    translation = translate_sentence(
+        model, src_tokenizer, tgt_tokenizer, args.sentence,
+        beam_width=args.beam, length_penalty=args.alpha,
+    )
     print(f"EN: {args.sentence}")
     print(f"FR: {translation}")
 
