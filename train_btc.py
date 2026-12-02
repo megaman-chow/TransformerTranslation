@@ -80,6 +80,7 @@ def build_datasets():
     for ds in (train, val, test):
         ds.feature_mean = mean.astype(np.float32)
         ds.feature_std = std.astype(np.float32)
+        ds.full_frame_rows = len(df)
 
     return train, val, test
 
@@ -293,6 +294,7 @@ def main():
                         "target_horizons": config.TARGET_HORIZONS,
                         "oscillation_mode": config.OSCILLATION_MODE,
                         "osc_scales": list(config.OSC_SCALES),
+                        "data_rows": int(train_dataset.full_frame_rows),
                     },
                     "feature_mean": train_dataset.feature_mean,
                     "feature_std": train_dataset.feature_std,
@@ -324,6 +326,7 @@ def main():
                     "target_horizons": config.TARGET_HORIZONS,
                     "oscillation_mode": config.OSCILLATION_MODE,
                     "osc_scales": list(config.OSC_SCALES),
+                    "data_rows": int(train_dataset.full_frame_rows),
                 },
                 "feature_mean": train_dataset.feature_mean,
                 "feature_std": train_dataset.feature_std,
