@@ -18,9 +18,30 @@ sys.path.insert(0, str(project_root))
 
 from src.features.market_state import MarketStateFeatures
 from src.features.oscillation_state import (
+    OSC_STATS,
     OscillationStateFeatures,
     get_oscillation_columns,
 )
+
+# Blueprint section-13 ablation groups. Each mode keeps ALL oscillation
+# slots at identical width; stats not listed for the mode are zeroed so
+# only the information content changes, never the parameter count.
+#   real      B1: all stats
+#   surrogate N2: all stats, but derived from phase-randomized returns
+#   phase     B2: sin/cos + validity only
+#   scalars   B3: amp/freq/period/snr/valid, no phase
+#   quality   B5: snr + validity only
+#   shuffle   N1: real values, per-column permuted (timing destroyed)
+#   none      A0: all zeros
+OSC_MODES = ("none", "real", "surrogate", "phase", "scalars",
+             "quality", "shuffle")
+OSC_ACTIVE_STATS = {
+    "real": set(OSC_STATS),
+    "surrogate": set(OSC_STATS),
+    "phase": {"phase_sin", "phase_cos", "valid"},
+    "scalars": {"amp", "phase_vel", "period", "snr", "valid"},
+    "quality": {"snr", "valid"},
+}
 
 
 class MarketStateDataset(Dataset):
@@ -59,14 +80,17 @@ class MarketStateDataset(Dataset):
             purge_embargo: Embargo period in minutes to prevent leakage
             dataframe: Optional precomputed feature/target DataFrame; skips
                 the load + feature-engine pass (use to share work across splits)
-            oscillation_mode: 'none' reserves neutral zero slots for the
-                oscillation features (Model A); 'real' reads computed
-                osc_* columns from the data (Model B)
+            oscillation_mode: one of OSC_MODES - 'none' reserves neutral
+                zero slots (Model A); 'real' reads computed osc_* columns
+                (Model B); 'surrogate'/'shuffle'/'phase'/'scalars'/
+                'quality' are the blueprint section-13 ablation and null
+                controls. All modes keep identical input width.
             osc_scales: Candidate periods in 1-minute rows for the
                 oscillation feature slots
         """
-        if oscillation_mode not in ("none", "real"):
-            raise ValueError("oscillation_mode must be 'none' or 'real'")
+        if oscillation_mode not in OSC_MODES:
+            raise ValueError(
+                f"oscillation_mode must be one of {OSC_MODES}")
         self.oscillation_mode = oscillation_mode
         self.osc_scales = tuple(osc_scales)
         self.db_path = db_path
@@ -87,10 +111,14 @@ class MarketStateDataset(Dataset):
             # Compute features
             self.df = self.feature_engine.compute_all_features(self.df)
 
-            # Oscillation features (Model B input group)
-            if self.oscillation_mode == "real":
+            # Oscillation features (Model B input group). 'surrogate'
+            # derives them from phase-randomized returns (N2 null).
+            if self.oscillation_mode in (
+                "real", "surrogate", "phase", "scalars", "quality", "shuffle"
+            ):
                 self.df = OscillationStateFeatures(
-                    scales=self.osc_scales
+                    scales=self.osc_scales,
+                    surrogate=(self.oscillation_mode == "surrogate"),
                 ).compute(self.df)
 
             # Generate targets
@@ -214,17 +242,50 @@ class MarketStateDataset(Dataset):
         )
         self.feature_cols = market_cols + osc_cols
 
-        # Model A ('none') gets documented neutral zeros in the reserved
-        # oscillation slots so A and B share identical input width.
-        if self.oscillation_mode == "real":
+        # Every mode keeps all oscillation slots at identical width so A/B
+        # and ablation variants share the same parameter count. Modes differ
+        # only in which statistics carry information.
+        needs_real_cols = self.oscillation_mode != "none"
+        if needs_real_cols and osc_cols:
             missing = [c for c in osc_cols if c not in self.df.columns]
             if missing:
                 raise ValueError(
-                    f"oscillation_mode='real' but columns missing from frame: "
-                    f"{missing[:3]}... (compute them via "
+                    f"oscillation_mode={self.oscillation_mode!r} but columns "
+                    f"missing from frame: {missing[:3]}... (compute them via "
                     f"load_processed_frame(include_oscillation=True))"
                 )
+
+        if self.oscillation_mode in ("real", "surrogate"):
             feature_frame = self.df[self.feature_cols]
+        elif self.oscillation_mode == "shuffle":
+            # N1: preserve each column's marginal values but destroy all
+            # temporal alignment. Permutation seed derives from the column
+            # name so every split sees the same shuffled frame.
+            import zlib
+            n = len(self.df)
+            osc_data = {}
+            for c in osc_cols:
+                col = self.df[c].to_numpy()
+                seed = zlib.crc32(c.encode("utf-8")) & 0xFFFFFFFF
+                perm = np.random.default_rng(seed).permutation(n)
+                osc_data[c] = col[perm]
+            feature_frame = pd.concat(
+                [self.df[market_cols], pd.DataFrame(osc_data)], axis=1
+            )[self.feature_cols]
+        elif self.oscillation_mode in OSC_ACTIVE_STATS:
+            # B2/B3/B5: keep only the group's statistics live; zero the rest.
+            active = OSC_ACTIVE_STATS[self.oscillation_mode]
+            osc_data = {}
+            for p in self.osc_scales:
+                for s in OSC_STATS:
+                    c = f"osc_{p}m_{s}"
+                    if s in active:
+                        osc_data[c] = self.df[c].to_numpy()
+                    else:
+                        osc_data[c] = np.zeros(len(self.df), dtype=np.float64)
+            feature_frame = pd.concat(
+                [self.df[market_cols], pd.DataFrame(osc_data)], axis=1
+            )[self.feature_cols]
         else:
             market_frame = self.df[market_cols]
             if osc_cols:
@@ -323,6 +384,7 @@ def load_processed_frame(
     target_horizons: List[int] = [5, 15, 60],
     include_oscillation: bool = False,
     osc_scales=(15, 30, 60, 120, 240),
+    osc_surrogate: bool = False,
 ) -> Tuple[pd.DataFrame, MarketStateFeatures]:
     """
     Load OHLCV data and compute all features + targets once, returning the
@@ -333,7 +395,9 @@ def load_processed_frame(
     print(f"Loaded {len(df)} rows from database")
     df = feature_engine.compute_all_features(df)
     if include_oscillation:
-        df = OscillationStateFeatures(scales=osc_scales).compute(df)
+        df = OscillationStateFeatures(
+            scales=osc_scales, surrogate=osc_surrogate
+        ).compute(df)
 
     tmp = MarketStateDataset.__new__(MarketStateDataset)
     tmp.df = df

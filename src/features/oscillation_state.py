@@ -50,11 +50,30 @@ class OscillationStateFeatures:
         snr_threshold=2.5,
         noise_window=512,
         warmup_mult=2.0,
+        surrogate=False,
+        surrogate_seed=1234,
     ):
         self.scales = tuple(scales)
         self.snr_threshold = snr_threshold
         self.noise_window = noise_window
         self.warmup_mult = warmup_mult
+        # N2 null control: derive oscillation features from a
+        # phase-randomized surrogate of the returns (spectrum preserved,
+        # phase coherence destroyed). Intentionally non-causal — it is a
+        # control, never a deployed feature.
+        self.surrogate = surrogate
+        self.surrogate_seed = surrogate_seed
+
+    @staticmethod
+    def _phase_randomize(r, seed):
+        rng = np.random.default_rng(seed)
+        spec = np.fft.rfft(r)
+        phases = rng.uniform(0, 2 * np.pi, len(spec))
+        phases[0] = 0.0
+        if len(r) % 2 == 0:
+            phases[-1] = 0.0
+        sur = np.fft.irfft(np.abs(spec) * np.exp(1j * phases), n=len(r))
+        return sur - sur.mean()
 
     def compute(self, df: pd.DataFrame) -> pd.DataFrame:
         """Add oscillation columns to a DataFrame with a 'close' column."""
@@ -66,6 +85,8 @@ class OscillationStateFeatures:
             r = np.log(close[1:] / close[:-1])
             r = np.concatenate([[0.0], r])
         r = np.nan_to_num(r, nan=0.0, posinf=0.0, neginf=0.0)
+        if self.surrogate:
+            r = self._phase_randomize(r, self.surrogate_seed)
 
         abs_r = np.abs(r)
         n = len(r)

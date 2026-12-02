@@ -9,6 +9,7 @@ import sys
 import math
 import random
 import time
+import importlib
 
 import torch
 import torch.nn.functional as F
@@ -19,7 +20,10 @@ from tqdm import tqdm
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-import config_btc as config
+# One trainer serves every A/B variant: set BTC_CONFIG to the desired
+# config module, e.g.  $env:BTC_CONFIG="config_btc_b"  (PowerShell)
+# or                            BTC_CONFIG=config_btc_b python train_btc.py
+config = importlib.import_module(os.environ.get("BTC_CONFIG", "config_btc"))
 from src.datasets.market_state_dataset import (
     MarketStateDataset,
     load_processed_frame,
@@ -42,8 +46,9 @@ def build_datasets():
         config.DB_PATH,
         lookback=config.LOOKBACK,
         target_horizons=config.TARGET_HORIZONS,
-        include_oscillation=(config.OSCILLATION_MODE == "real"),
+        include_oscillation=(config.OSCILLATION_MODE != "none"),
         osc_scales=config.OSC_SCALES,
+        osc_surrogate=(config.OSCILLATION_MODE == "surrogate"),
     )
     timestamps = df["timestamp"].to_numpy()
     n = len(timestamps)

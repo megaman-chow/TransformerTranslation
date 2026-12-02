@@ -89,11 +89,16 @@ checkpoints_*/, tokenizers_*/   per-run artifacts (checkpoints gitignored)
    quality is good enough for real use.
 2. **BTC / market-state model** — paired A/B experiment per
    `docs/BTC_Market_State_AB_Comparison_Blueprint.txt`:
-   - `train_btc.py` (Model A): 31 direct market features; oscillation input
-     slots reserved as zeros so both models share identical width.
-   - `train_btc_b.py` (Model B): same architecture + 35 causal oscillation
-     features (5 scales × amp/phase/period/SNR/valid) from
-     `src/features/oscillation_state.py`.
+   - `train_btc.py` + `config_btc*.py`: one trainer, variant selected via
+     `BTC_CONFIG` env var. Model A (`config_btc`, mode `none`) reserves
+     zeroed oscillation slots; Model B (`config_btc_b`, mode `real`) adds
+     35 causal oscillation features (5 scales × amp/phase/period/SNR/
+     valid) from `src/features/oscillation_state.py`.
+   - Ablation/null configs ready per blueprint §13: `config_btc_b2`
+     (phase-only), `config_btc_b3` (scalars-only), `config_btc_b5`
+     (quality-only), `config_btc_n1` (shuffled slots), `config_btc_n2`
+     (surrogate-derived features). All keep identical input width (66)
+     and parameter count — only information content changes.
    - Detector qualification lives in `experiments/`: synthetic recovery
      benchmark (`oscillation_benchmark.py`), null-gate + prefix-invariance
      leakage tests (`oscillation_gates.py`), and the paired walk-forward

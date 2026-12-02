@@ -27,8 +27,8 @@ from src.datasets.market_state_dataset import (
 )
 from src.models.causal_transformer import MarketStateTransformer
 
-CKPT_A = "checkpoints_btc/best.pt"
-CKPT_B = "checkpoints_btc_b/best.pt"
+DEFAULT_CKPT_A = "checkpoints_btc/best.pt"
+DEFAULT_CKPT_B = "checkpoints_btc_b/best.pt"
 
 
 def load_model(ckpt_path, device):
@@ -118,6 +118,15 @@ def main():
     ap.add_argument("--block", type=int, default=240,
                     help="bootstrap block length in rows (~4h at 1m)")
     ap.add_argument("--n-boot", type=int, default=2000)
+    ap.add_argument("--ckpt-a", default=DEFAULT_CKPT_A)
+    ap.add_argument("--ckpt-b", default=DEFAULT_CKPT_B)
+    ap.add_argument("--mode-a", default="none",
+                    help="oscillation_mode used to build dataset A")
+    ap.add_argument("--mode-b", default="real",
+                    help="oscillation_mode used to build dataset B")
+    ap.add_argument("--surrogate-frame", action="store_true",
+                    help="derive oscillation columns from phase-randomized "
+                         "returns (required when evaluating N2/surrogate)")
     args = ap.parse_args()
     device = torch.device(args.device)
 
@@ -128,6 +137,7 @@ def main():
         target_horizons=config_a.TARGET_HORIZONS,
         include_oscillation=True,
         osc_scales=config_a.OSC_SCALES,
+        osc_surrogate=args.surrogate_frame,
     )
     timestamps = df["timestamp"].to_numpy()
     n_rows = len(timestamps)
@@ -143,23 +153,23 @@ def main():
         osc_scales=config_a.OSC_SCALES,
     )
     ds_a = MarketStateDataset(split="test", val_end=val_end,
-                             oscillation_mode="none", **common)
+                             oscillation_mode=args.mode_a, **common)
     ds_b = MarketStateDataset(split="test", val_end=val_end,
-                             oscillation_mode="real", **common)
+                             oscillation_mode=args.mode_b, **common)
     assert len(ds_a) == len(ds_b)
     assert np.array_equal(ds_a.timestamps[ds_a.valid_indices],
                           ds_b.timestamps[ds_b.valid_indices])
     print(f"Paired test samples: {len(ds_a)}")
 
     # Attach each model's own train-fitted scalers (from its checkpoint).
-    for ds, ckpt_path in ((ds_a, CKPT_A), (ds_b, CKPT_B)):
+    for ds, ckpt_path in ((ds_a, args.ckpt_a), (ds_b, args.ckpt_b)):
         ck = torch.load(ckpt_path, map_location="cpu", weights_only=True)
         ds.feature_mean = ck["feature_mean"]
         ds.feature_std = ck["feature_std"]
 
     print("Loading checkpoints...")
-    model_a, ck_a = load_model(CKPT_A, device)
-    model_b, ck_b = load_model(CKPT_B, device)
+    model_a, ck_a = load_model(args.ckpt_a, device)
+    model_b, ck_b = load_model(args.ckpt_b, device)
     print(f"A: epoch {ck_a['epoch']}, val_loss {ck_a['val_loss']:.4f} | "
           f"B: epoch {ck_b['epoch']}, val_loss {ck_b['val_loss']:.4f}")
 
