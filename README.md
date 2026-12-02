@@ -61,6 +61,8 @@ the variant:
 | `_gpt` | `train_gpt.py` / `generate_gpt.py` | `checkpoints_gpt_v2/` |
 | `_model_a` | `train_model_a.py` | `checkpoints_model_a/` |
 | `_improved` | `train_improved.py` / `translate_improved.py` / `evaluate_opus100_test.py` | `checkpoints_opus100_scratch_v3/` |
+| `_big` | `train_big.py` / `translate_big.py` / `evaluate_big.py` | `checkpoints_big/` |
+| `_xl` | `train_xl.py` / `translate_xl.py` / `evaluate_xl.py` | `checkpoints_xl/` |
 
 Supporting files:
 

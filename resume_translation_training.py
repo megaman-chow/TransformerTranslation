@@ -8,8 +8,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 PYTHON = ROOT / "venv" / "Scripts" / "python.exe"
-TRAINER = ROOT / "train_big.py"
-LOG = ROOT / "logs" / "training_big.log"
+TRAINER = ROOT / "train_xl.py"
+LOG = ROOT / "logs" / "training_xl.log"
 LOCK = ROOT / ".translation_training.lock"
 
 

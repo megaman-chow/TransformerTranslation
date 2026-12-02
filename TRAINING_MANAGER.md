@@ -4,9 +4,9 @@ A simple session management system for training with auto-resume capability.
 
 ## OPUS-100 from-scratch model: resume and Telegram
 
-The current trainer uses `checkpoints_big/latest.pt` and resumes
+The current trainer uses `checkpoints_xl/latest.pt` and resumes
 from the next completed epoch. The `resume_translation_training.ps1` launcher
-checks for an existing run and logs output to `logs/training_big.log`. Telegram
+checks for an existing run and logs output to `logs/training_xl.log`. Telegram
 updates cover run/epoch starts, 20% progress milestones, validation, best
 checkpoints, completion, and failures. Notifications use `TELEGRAM_BOT_TOKEN`
 and `CHAT_ID` from `.env`; delivery failures do not interrupt training.
@@ -24,17 +24,18 @@ Unregister-ScheduledTask -TaskName TransformerTranslationAutoResume -Confirm:$fa
 
 ## Training scripts
 
-`train_big.py` trains the English-to-French Transformer from random
-initialization (`config_big.py`: 500K OPUS-100 pairs, ~60M params). It uses
-OPUS-100 data and the separate tokenizers in `tokenizers_big/`; it does not
-load pretrained translation weights. The latest checkpoint is saved at epoch
-boundaries in `checkpoints_big/latest.pt`, and the lowest validation-loss
-checkpoint is kept as `best.pt` in the same directory.
+`train_xl.py` trains the English-to-French Transformer from random
+initialization (`config_xl.py`: full ~1M OPUS-100 pairs, 32K vocab,
+~77M params). It uses OPUS-100 data and the separate tokenizers in
+`tokenizers_xl/`; it does not load pretrained translation weights. The latest
+checkpoint is saved at epoch boundaries in `checkpoints_xl/latest.pt`, and
+the lowest validation-loss checkpoint is kept as `best.pt` in the same
+directory.
 
 Run or resume training in the foreground with:
 
 ```powershell
-.\venv\Scripts\python.exe train_big.py
+.\venv\Scripts\python.exe train_xl.py
 ```
 
 Use `resume_translation_training.ps1` for logged launch with duplicate-process
@@ -46,5 +47,5 @@ For translation, use `translate_improved.py`; `translate.py` still targets the
 original model and its checkpoint:
 
 ```powershell
-.\venv\Scripts\python.exe translate_big.py --sentence "Hello, how are you?"
+.\venv\Scripts\python.exe translate_xl.py --sentence "Hello, how are you?"
 ```
