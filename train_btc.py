@@ -50,6 +50,7 @@ def build_datasets():
         osc_scales=config.OSC_SCALES,
         osc_surrogate=(config.OSCILLATION_MODE == "surrogate"),
         mtf_timeframes=config.MTF_TIMEFRAMES,
+        regime_state=config.REGIME_STATE,
     )
     timestamps = df["timestamp"].to_numpy()
     n = len(timestamps)
@@ -66,6 +67,7 @@ def build_datasets():
         oscillation_mode=config.OSCILLATION_MODE,
         osc_scales=config.OSC_SCALES,
         mtf_timeframes=config.MTF_TIMEFRAMES,
+        regime_state=config.REGIME_STATE,
     )
     train = MarketStateDataset(split="train", train_end=train_end, **kwargs)
     val = MarketStateDataset(
@@ -309,6 +311,7 @@ def main():
                         "oscillation_mode": config.OSCILLATION_MODE,
                         "osc_scales": list(config.OSC_SCALES),
                         "mtf_timeframes": list(config.MTF_TIMEFRAMES),
+                        "regime_state": config.REGIME_STATE,
                         "data_rows": int(train_dataset.full_frame_rows),
                     },
                     "feature_mean": train_dataset.feature_mean,
@@ -343,6 +346,7 @@ def main():
                     "oscillation_mode": config.OSCILLATION_MODE,
                     "osc_scales": list(config.OSC_SCALES),
                     "mtf_timeframes": list(config.MTF_TIMEFRAMES),
+                    "regime_state": config.REGIME_STATE,
                     "data_rows": int(train_dataset.full_frame_rows),
                 },
                 "feature_mean": train_dataset.feature_mean,

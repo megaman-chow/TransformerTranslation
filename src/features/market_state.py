@@ -12,6 +12,10 @@ from src.features.multi_timeframe import (
     compute_multitimeframe_features,
     get_mtf_columns,
 )
+from src.features.regime_state import (
+    REGIME_COLUMNS,
+    compute_regime_features,
+)
 
 
 class MarketStateFeatures:
@@ -20,15 +24,18 @@ class MarketStateFeatures:
     No oscillation features - only direct price/volume/momentum/volatility features.
     """
 
-    def __init__(self, lookback: int = 512, mtf_timeframes=()):
+    def __init__(self, lookback: int = 512, mtf_timeframes=(),
+                 regime_state=False):
         """
         Args:
             lookback: Number of past candles to use for feature computation
             mtf_timeframes: higher-timeframe bar lengths in minutes
                 (e.g. (5, 15, 60)); empty disables multi-timeframe features
+            regime_state: add causal regime/symbolic-state columns
         """
         self.lookback = lookback
         self.mtf_timeframes = tuple(mtf_timeframes)
+        self.regime_state = regime_state
         self._mtf_cols = (
             get_mtf_columns(self.mtf_timeframes) if self.mtf_timeframes else []
         )
@@ -357,6 +364,9 @@ class MarketStateFeatures:
         df = self.compute_bollinger_features(df)
         df = self.compute_quality_features(df)
 
+        if self.regime_state:
+            df, _ = compute_regime_features(df)
+
         if self.mtf_timeframes:
             df, _ = compute_multitimeframe_features(df, self.mtf_timeframes)
 
@@ -405,7 +415,7 @@ class MarketStateFeatures:
             # Quality
             'has_nan',
             'gap_count',
-        ] + self._mtf_cols
+        ] + (REGIME_COLUMNS if self.regime_state else []) + self._mtf_cols
 
     def create_sequence(
         self, df: pd.DataFrame, idx: int, feature_cols: Optional[list] = None

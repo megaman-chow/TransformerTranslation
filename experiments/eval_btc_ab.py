@@ -149,6 +149,7 @@ def main():
         osc_scales=config_a.OSC_SCALES,
         osc_surrogate=args.surrogate_frame,
         mtf_timeframes=config_a.MTF_TIMEFRAMES,
+        regime_state=config_a.REGIME_STATE,
     )
     timestamps = df["timestamp"].to_numpy()
     n_rows = len(timestamps)
@@ -163,6 +164,7 @@ def main():
         dataframe=df,
         osc_scales=config_a.OSC_SCALES,
         mtf_timeframes=config_a.MTF_TIMEFRAMES,
+        regime_state=config_a.REGIME_STATE,
     )
     ds_a = MarketStateDataset(split="test", val_end=val_end,
                              oscillation_mode=args.mode_a, **common)

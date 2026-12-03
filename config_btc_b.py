@@ -8,11 +8,14 @@ DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 DB_PATH = r"C:/Users/Public/Documents/BTCData/btc_unified.db"
 LOOKBACK = 512                 # candles of context per sample
 TARGET_HORIZONS = [5, 15, 60]  # minutes ahead
-N_FEATURES = 90                # 55 market + 5 osc scales x 7 stats
+N_FEATURES = 95                # 60 market + 5 osc scales x 7 stats
 PURGE_EMBARGO = 60             # rows (= minutes) trimmed at split boundaries
 # Higher-timeframe bars (minutes) for causal multi-timeframe features;
 # empty tuple disables them. Adds 8 features per timeframe.
 MTF_TIMEFRAMES = (5, 15, 60)
+# Causal regime/symbolic-state channels (vol/trend/direction/momentum
+# regimes); adds 5 features. See src/features/regime_state.py.
+REGIME_STATE = True
 
 # Oscillation feature slots (A/B blueprint section 02/09).
 # 'none' reserves neutral zero slots (Model A / A0 baseline);

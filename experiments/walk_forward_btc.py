@@ -61,6 +61,7 @@ def build_fold_datasets(df, timestamps, fold):
         oscillation_mode=config.OSCILLATION_MODE,
         osc_scales=config.OSC_SCALES,
         mtf_timeframes=config.MTF_TIMEFRAMES,
+        regime_state=config.REGIME_STATE,
     )
     train = MarketStateDataset(split="train", train_end=train_end,
                               val_end=val_end, **common)
@@ -158,6 +159,7 @@ def run_fold(fold_idx, fold, df, timestamps, epochs, out_dir):
             "oscillation_mode": config.OSCILLATION_MODE,
             "osc_scales": list(config.OSC_SCALES),
             "mtf_timeframes": list(config.MTF_TIMEFRAMES),
+            "regime_state": config.REGIME_STATE,
         },
         "fold": metrics,
     }, fold_dir / "best.pt")
@@ -183,6 +185,7 @@ def main():
         osc_scales=config.OSC_SCALES,
         osc_surrogate=(config.OSCILLATION_MODE == "surrogate"),
         mtf_timeframes=config.MTF_TIMEFRAMES,
+        regime_state=config.REGIME_STATE,
     )
     timestamps = df["timestamp"].to_numpy()
 
