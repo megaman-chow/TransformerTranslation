@@ -112,6 +112,11 @@ checkpoints_*/, tokenizers_*/   per-run artifacts (checkpoints gitignored)
      leakage tests (`oscillation_gates.py`), and the paired walk-forward
      comparison with block-bootstrap CIs (`eval_btc_ab.py`), and
      expanding-window fold training (`walk_forward_btc.py`).
+   - `experiments/run_btc_queue.sh` runs the whole matrix sequentially
+     (B1 → paired eval → N1/N2 nulls → B2/B3/B5 ablations) with per-config
+     done-markers, so the full §13 experiment set needs one launch.
+   - Processed feature frames are cached to `cache/` (content-keyed on DB
+     mtime + feature params), so repeat runs skip the ~2min feature pass.
    Both use 1m BTC OHLCV from `btc_unified.db`, chronological splits with
    embargo, and multi-task heads for 5/15/60-minute returns, direction, and
    volatility.

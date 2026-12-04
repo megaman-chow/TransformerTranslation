@@ -3,6 +3,7 @@ Dataset for Model A: Direct Market-State Representation
 Implements causal feature computation, target generation, and walk-forward splits.
 """
 
+import os
 import numpy as np
 import pandas as pd
 import torch
@@ -387,6 +388,23 @@ class MarketStateDataset(Dataset):
         }
 
 
+def _frame_cache_path(db_path, lookback, target_horizons, include_oscillation,
+                      osc_scales, osc_surrogate, mtf_timeframes, regime_state):
+    """Content-keyed cache path for the processed feature frame."""
+    import hashlib
+    st = os.stat(db_path)
+    key = "|".join(map(str, [
+        os.path.abspath(db_path), st.st_size, int(st.st_mtime),
+        lookback, tuple(target_horizons), include_oscillation,
+        tuple(osc_scales), osc_surrogate, tuple(mtf_timeframes or ()),
+        regime_state,
+    ]))
+    digest = hashlib.md5(key.encode()).hexdigest()[:16]
+    cache_dir = Path(__file__).parent.parent.parent / "cache"
+    cache_dir.mkdir(exist_ok=True)
+    return cache_dir / f"processed_frame_{digest}.pkl"
+
+
 def load_processed_frame(
     db_path: str,
     lookback: int = 512,
@@ -396,11 +414,30 @@ def load_processed_frame(
     osc_surrogate: bool = False,
     mtf_timeframes=(),
     regime_state: bool = False,
+    use_cache: bool = True,
 ) -> Tuple[pd.DataFrame, MarketStateFeatures]:
     """
     Load OHLCV data and compute all features + targets once, returning the
     processed frame so multiple dataset splits can share the expensive pass.
+
+    The result is pickled to cache/ keyed on DB mtime + all feature params,
+    so the ~2min feature pass runs once per unique configuration instead of
+    once per training run.
     """
+    cache_path = (
+        _frame_cache_path(db_path, lookback, target_horizons,
+                          include_oscillation, osc_scales, osc_surrogate,
+                          mtf_timeframes, regime_state)
+        if use_cache else None
+    )
+    if cache_path is not None and cache_path.exists():
+        df = pd.read_pickle(cache_path)
+        feature_engine = MarketStateFeatures(
+            lookback=lookback, mtf_timeframes=mtf_timeframes,
+            regime_state=regime_state)
+        print(f"Loaded cached frame: {len(df)} rows ({cache_path.name})")
+        return df, feature_engine
+
     feature_engine = MarketStateFeatures(
         lookback=lookback, mtf_timeframes=mtf_timeframes,
         regime_state=regime_state)
@@ -416,6 +453,10 @@ def load_processed_frame(
     tmp.df = df
     tmp.target_horizons = target_horizons
     df = tmp._generate_targets()
+
+    if cache_path is not None:
+        df.to_pickle(cache_path)
+        print(f"Cached processed frame -> {cache_path}")
     return df, feature_engine
 
 

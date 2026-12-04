@@ -46,3 +46,6 @@ tokenizers_gpt/
 # Training logs
 logs/*.log
 training_*.log
+
+# BTC processed feature-frame cache (large pickles)
+cache/
