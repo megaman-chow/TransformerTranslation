@@ -39,7 +39,7 @@ ROPE_BASE = 10000
 DROPOUT = 0.1
 
 # Training
-BATCH_SIZE = 128 if DEVICE.type == "cuda" else 16
+BATCH_SIZE = 64 if DEVICE.type == "cuda" else 16
 LEARNING_RATE = 3e-4
 WARMUP_STEPS = 1_000
 NUM_EPOCHS = 30

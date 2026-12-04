@@ -183,24 +183,18 @@ class GroupedQueryAttention(nn.Module):
         cos, sin = self.rope(x, seq_len)
         Q, K = self.rope.apply_rotary(Q, K, cos, sin)
 
-        # Compute attention scores
-        scores = torch.matmul(Q, K.transpose(-2, -1)) / math.sqrt(self.d_head)
-        # scores: (batch, n_query_heads, seq_len, seq_len)
-
-        # Apply causal mask
-        causal = self.causal_mask[:seq_len, :seq_len]
-        scores = scores + causal
-
-        # Apply optional mask
+        # Scaled dot-product attention with fused kernels (flash/mem-efficient).
+        # Avoids materializing the (batch, heads, seq, seq) score matrix, which
+        # OOMs on consumer GPUs at batch 128 x seq 512.
+        attn_mask = None
         if mask is not None:
-            scores = scores + mask
-
-        # Softmax
-        attn_weights = F.softmax(scores, dim=-1)
-        attn_weights = F.dropout(attn_weights, p=self.dropout, training=self.training)
-
-        # Apply attention to values
-        output = torch.matmul(attn_weights, V)
+            attn_mask = mask
+        output = F.scaled_dot_product_attention(
+            Q, K, V,
+            attn_mask=attn_mask,
+            dropout_p=self.dropout if self.training else 0.0,
+            is_causal=(attn_mask is None),
+        )
         # output: (batch, n_query_heads, seq_len, d_head)
 
         # Merge heads

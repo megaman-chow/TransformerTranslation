@@ -10,6 +10,7 @@ import math
 import random
 import time
 import importlib
+import contextlib
 
 import torch
 import torch.nn.functional as F
@@ -114,6 +115,14 @@ def get_lr(step, total_steps):
     return config.LEARNING_RATE * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * progress)))
 
 
+def autocast_ctx():
+    """bf16 autocast on CUDA: enables flash attention and halves activation
+    memory. bf16 needs no GradScaler (same exponent range as fp32)."""
+    if config.DEVICE.type == "cuda":
+        return torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+    return contextlib.nullcontext()
+
+
 def compute_loss(outputs, batch):
     target_return = batch["target_return"].to(config.DEVICE) * config.RETURN_SCALE
     target_direction = batch["target_direction"].to(config.DEVICE)
@@ -152,8 +161,9 @@ def evaluate(model, dataloader):
     direction_total = 0
     for batch in dataloader:
         features = batch["features"].to(config.DEVICE)
-        outputs = model(features)
-        total, r, d, v, q = compute_loss(outputs, batch)
+        with autocast_ctx():
+            outputs = model(features)
+            total, r, d, v, q = compute_loss(outputs, batch)
         totals += torch.stack([total, r, d, v, q]) * features.size(0)
         count += features.size(0)
         preds = outputs["direction_logits"].argmax(-1)
@@ -174,8 +184,9 @@ def train_epoch(model, dataloader, optimizer, step, total_steps):
             group["lr"] = lr
 
         optimizer.zero_grad(set_to_none=True)
-        outputs = model(features)
-        total, r, d, v, q = compute_loss(outputs, batch)
+        with autocast_ctx():
+            outputs = model(features)
+            total, r, d, v, q = compute_loss(outputs, batch)
         total.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), config.GRAD_CLIP)
         optimizer.step()
