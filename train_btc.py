@@ -254,25 +254,29 @@ def main():
     start_epoch = 1
     best_val_loss = float("inf")
     step = [0]
+    early_stopped = False
+    # weights_only=False is safe here: these are self-generated checkpoints.
+    # (weights_only=True rejects the numpy scalar metrics we save.)
     if os.path.exists(best_path):
-        ckpt = torch.load(best_path, map_location="cpu", weights_only=True)
+        ckpt = torch.load(best_path, map_location="cpu", weights_only=False)
         best_val_loss = ckpt.get("val_loss", float("inf"))
     if os.path.exists(latest_path):
         print(f"Auto-resuming from {latest_path}")
-        ckpt = torch.load(latest_path, map_location=config.DEVICE, weights_only=True)
+        ckpt = torch.load(latest_path, map_location=config.DEVICE, weights_only=False)
         model.load_state_dict(ckpt["model_state_dict"])
         optimizer.load_state_dict(ckpt["optimizer_state_dict"])
         start_epoch = ckpt["epoch"] + 1
         step[0] = ckpt.get("step", 0)
+        early_stopped = bool(ckpt.get("early_stopped", False))
         if ckpt.get("train_loader_generator_state") is not None:
             generator.set_state(ckpt["train_loader_generator_state"].cpu())
         print(f"Resuming at epoch {start_epoch}, best val loss {best_val_loss:.4f}")
     else:
         print("Starting BTC training from scratch")
 
-    if start_epoch > config.NUM_EPOCHS:
+    training_done = start_epoch > config.NUM_EPOCHS or early_stopped
+    if training_done:
         print("Training already complete for the configured epoch count.")
-        return
 
     total_steps = len(train_loader) * config.NUM_EPOCHS
     patience = config.EARLY_STOP_PATIENCE
@@ -283,7 +287,11 @@ def main():
         f"device {config.DEVICE}."
     )
 
-    for epoch in range(start_epoch, config.NUM_EPOCHS + 1):
+    epoch_range = (
+        range(start_epoch, config.NUM_EPOCHS + 1)
+        if not training_done else range(0)
+    )
+    for epoch in epoch_range:
         print(f"\nEpoch {epoch}/{config.NUM_EPOCHS}")
         epoch_started = time.time()
 
@@ -305,8 +313,8 @@ def main():
                     "epoch": epoch,
                     "step": step[0],
                     "model_state_dict": model.state_dict(),
-                    "val_loss": val_total,
-                    "val_direction_acc": val_acc,
+                    "val_loss": float(val_total),
+                    "val_direction_acc": float(val_acc),
                     "config": {
                         "d_model": config.D_MODEL,
                         "n_layers": config.N_LAYERS,
@@ -340,7 +348,10 @@ def main():
                 "step": step[0],
                 "model_state_dict": model.state_dict(),
                 "optimizer_state_dict": optimizer.state_dict(),
-                "val_loss": val_total,
+                "val_loss": float(val_total),
+                "early_stopped": bool(
+                    patience and epochs_without_improvement >= patience
+                ),
                 "seed": seed,
                 "config": {
                     "d_model": config.D_MODEL,
@@ -381,7 +392,7 @@ def main():
             break
 
     # Final held-out test evaluation on the best checkpoint.
-    ckpt = torch.load(best_path, map_location=config.DEVICE, weights_only=True)
+    ckpt = torch.load(best_path, map_location=config.DEVICE, weights_only=False)
     model.load_state_dict(ckpt["model_state_dict"])
     (test_total, test_r, test_d, test_v, test_q), test_acc = evaluate(model, test_loader)
     print(
