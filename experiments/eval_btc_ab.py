@@ -32,7 +32,7 @@ DEFAULT_CKPT_B = "checkpoints_btc_b/best.pt"
 
 
 def load_model(ckpt_path, device):
-    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     c = ckpt["config"]
     model = MarketStateTransformer(
         n_features=c["n_features"],
@@ -177,7 +177,7 @@ def main():
 
     # Attach each model's own train-fitted scalers (from its checkpoint).
     for ds, ckpt_path in ((ds_a, args.ckpt_a), (ds_b, args.ckpt_b)):
-        ck = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+        ck = torch.load(ckpt_path, map_location="cpu", weights_only=False)
         ds.feature_mean = ck["feature_mean"]
         ds.feature_std = ck["feature_std"]
 
