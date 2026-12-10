@@ -13,6 +13,22 @@
 
 set -u
 cd "$(dirname "$0")/.."
+
+# Single-instance lock: a stale lock from a crashed run is detected via the
+# recorded PID and reclaimed; a live lock makes this a no-op.
+LOCK_DIR=cache/queue.lock
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+  old_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || echo "")
+  if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+    echo "queue already running (pid $old_pid); exiting"
+    exit 0
+  fi
+  rm -rf "$LOCK_DIR"
+  mkdir "$LOCK_DIR"
+fi
+echo $$ > "$LOCK_DIR/pid"
+trap 'rm -rf "$LOCK_DIR"' EXIT
+
 PY=venv/Scripts/python.exe
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 DONE_DIR=cache/queue_done
